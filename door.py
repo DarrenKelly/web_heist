@@ -73,7 +73,7 @@ class Door(Interactable):
             return
 
         self.image.fill((20, 22, 28))
-        if self.door_char in ('V', 'Z'):
+        if self.door_char in ('V', 'Z', 'X'):
             base_color = (205, 155, 29)
             border_color = (255, 215, 0)
             text_color = COLOUR_BLACK

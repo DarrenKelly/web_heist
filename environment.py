@@ -32,6 +32,7 @@ DEFAULT_CHEST_TO_DOORS_MAP = {
     '7': ['C'],  # Chest 7 (Skeleton Key) is required for Door C
     '8': ['N'],  # Chest 8 (Key Card) is required for Door N
     '9': ['I'],  # Chest 9 (Silver Key) is required for Door I
+    '+': ['X'],  # Override Crank (+) is required for Emergency Exit Door X
 }
 
 
@@ -483,7 +484,7 @@ class World:
                                 self.player = HeroStudent(x, y, hero_name, lvl_id)
                         elif tile == '!':
                             candidate_npc_spawns.append((lvl_id, x, y))
-                        elif tile.isdigit():
+                        elif tile.isdigit() or tile in OBJECT_DEFINITIONS:
                             chest = Chest(x, y, tile, None)
                             lvl.interactables.add(chest)
                             chest_list.append(chest)
@@ -491,7 +492,7 @@ class World:
                             req_item, req_chest_id = get_door_requirement(tile, self.chest_to_doors_map)
                             door = Door(x, y, tile, None, req_item, req_chest_id)
                             lvl.interactables.add(door)
-                            if tile == 'Z':
+                            if tile in ('Z', 'X'):
                                 door_z_list.append(door)
                             elif req_item is not None:
                                 key_door_list.append(door)

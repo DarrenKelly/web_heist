@@ -110,13 +110,13 @@ def load_key_sheet(filename="img/Keys.png", target_size=(24, 24)):
 
 def load_single_key_icon(filename="img/key6.png", target_size=(24, 24)):
     base_dir = os.path.dirname(os.path.abspath(__file__))
+    basename = os.path.basename(filename)
     candidates = [
         filename,
-        "img/key6.png",
-        "key6.png",
         os.path.join(base_dir, filename),
-        os.path.join(base_dir, "img", "key6.png"),
-        os.path.join(base_dir, "key6.png"),
+        os.path.join(base_dir, "img", basename),
+        os.path.join("img", basename),
+        os.path.join(base_dir, basename),
     ]
     path = next((c for c in candidates if os.path.exists(c)), None)
     if not path:
@@ -167,12 +167,15 @@ def get_key_icon_for_item(item_name, target_size=(24, 24)):
                 if 0 <= idx < len(key_slices):
                     icon = key_slices[idx]
 
-            if icon is None and defn.get("image") == "img/treasure6.png":
+            if icon is None and defn.get("image") == "img/JellySnakes.png":
                 icon = key6_icon
 
             if icon:
                 _KEY_ICONS_BY_NAME[defn["name"]] = icon
                 _KEY_ICONS_BY_NAME[defn["name"].lower()] = icon
+                if defn.get("id"):
+                    _KEY_ICONS_BY_NAME[defn["id"]] = icon
+                    _KEY_ICONS_BY_NAME[defn["id"].lower()] = icon
                 _KEY_ICONS_BY_NAME[f"Chest {obj_id}"] = icon
                 _KEY_ICONS_BY_NAME[f"Chest {obj_id}".lower()] = icon
                 _KEY_ICONS_BY_NAME[str(obj_id)] = icon
@@ -183,8 +186,9 @@ def get_key_icon_for_item(item_name, target_size=(24, 24)):
     return _KEY_ICONS_BY_NAME.get(name_str) or _KEY_ICONS_BY_NAME.get(name_str.lower())
 
 # Objects: 0-9 (using 3x3 grid slices from TreasureChests.png / Keys.png, with special-case overrides)
+# plus '+' for the Override Crank alternative exit object
 OBJECT_DEFINITIONS = {
-    '0': {"name": "Bag of Jelly Snakes", "image": "img/treasure6.png", "key_image": "img/key6.png", "color": (255, 215, 0)},
+    '0': {"name": "Bag of Jelly Snakes", "image": "img/JellySnakes.png", "key_image": "img/key6.png", "color": (255, 215, 0)},
     '1': {"name": "Gold Key", "slice_index": 0, "key_slice_index": 0, "color": (220, 20, 60)},
     '2': {"name": "Emerald Key", "slice_index": 1, "key_slice_index": 1, "color": (46, 204, 113)},
     '3': {"name": "Saphire Key", "slice_index": 2, "key_slice_index": 2, "color": (52, 152, 219)},
@@ -194,6 +198,7 @@ OBJECT_DEFINITIONS = {
     '7': {"name": "Skeleton Key", "slice_index": 6, "key_slice_index": 6, "color": (231, 76, 60)},
     '8': {"name": "Key Card", "slice_index": 7, "key_slice_index": 7, "color": (26, 188, 156)},
     '9': {"name": "Silver Key", "slice_index": 8, "key_slice_index": 8, "color": (255, 105, 180)},
+    '+': {"id": "override_crank", "name": "Override Crank", "image": "img/OverrideCrank.png", "key_image": "img/OverrideCrank.png", "color": (110, 205, 255)},
 }
 
 class Chest(Interactable):
@@ -210,9 +215,10 @@ class Chest(Interactable):
         self.rect = self.image.get_rect(topleft=(x, y))
         
         info = OBJECT_DEFINITIONS.get(self.obj_char, {"name": f"Treasure #{self.obj_char}", "color": (255, 215, 0)})
+        self.object_id = info.get("id", self.obj_char)
         self.name = info["name"]
         
-        # Check for image override (e.g. treasure6.png for Iron Key / Bag of Jelly Snakes)
+        # Check for image override (e.g. JellySnakes.png for Bag of Jelly Snakes)
         loaded = None
         if info.get("image"):
             base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -254,7 +260,8 @@ class Chest(Interactable):
             if not pygame.font.get_init():
                 pygame.font.init()
             badge_font = pygame.font.SysFont(None, 16, bold=True)
-            badge_surf = badge_font.render(f"#{self.obj_char}", True, (255, 240, 200))
+            badge_label = f"#{self.obj_char}" if self.obj_char.isdigit() else self.obj_char
+            badge_surf = badge_font.render(badge_label, True, (255, 240, 200))
             bg_w = badge_surf.get_width() + 4
             bg_h = badge_surf.get_height() + 2
             badge_bg = pygame.Surface((bg_w, bg_h), pygame.SRCALPHA)

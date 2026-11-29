@@ -69,7 +69,7 @@ class UIManager:
         self._cached_dark_overlay = None
         self._cached_sin_bin_overlay = None
         self._cached_victory_overlay = None
-        self._cached_victory_lolly = False  # False = not loaded yet; None = missing
+        self._cached_victory_images = {}
         self._cached_inv_tuple = None
         self._cached_inv_surf = None
 
@@ -309,7 +309,11 @@ class UIManager:
             desc_surf = self.font_popup_desc.render(f"Required Item: {item_name}", True, (255, 215, 60))
             popup_surf.blit(desc_surf, (100, 48))
 
-            hint_surf = self.font_popup_hint.render(f"Hint: Solve Chest #{chest_id} to collect this item first.", True, (170, 185, 205))
+            if str(chest_id).isdigit():
+                hint_msg = f"Hint: Solve Chest #{chest_id} to collect this item first."
+            else:
+                hint_msg = f"Hint: Find and solve [{chest_id}] to collect the {item_name} first."
+            hint_surf = self.font_popup_hint.render(hint_msg, True, (170, 185, 205))
             popup_surf.blit(hint_surf, (100, 72))
             self._cached_door_popup_surf = popup_surf
 
@@ -392,26 +396,31 @@ class UIManager:
         input_text = self.font_default.render(f"Answer: {user_text}_", True, COLOUR_GREEN)
         screen.blit(input_text, (WINDOW_WIDTH // 2 - input_text.get_width() // 2, y_offset))
 
-    def _get_victory_lolly_surface(self):
-        if self._cached_victory_lolly is False:
-            self._cached_victory_lolly = None
+    def _get_victory_image_surface(self, filename):
+        if filename not in self._cached_victory_images:
+            self._cached_victory_images[filename] = None
             base_dir = os.path.dirname(os.path.abspath(__file__))
-            lolly_path = os.path.join(base_dir, "img", "treasure6.png")
-            if not os.path.exists(lolly_path):
-                lolly_path = "img/treasure6.png"
-            if os.path.exists(lolly_path):
+            img_path = os.path.join(base_dir, "img", filename)
+            if not os.path.exists(img_path):
+                img_path = f"img/{filename}"
+            if os.path.exists(img_path):
                 try:
-                    raw = pygame.image.load(lolly_path).convert_alpha()
-                    self._cached_victory_lolly = pygame.transform.smoothscale(raw, (80, 80))
+                    raw = pygame.image.load(img_path).convert_alpha()
+                    self._cached_victory_images[filename] = pygame.transform.smoothscale(raw, (80, 80))
                 except Exception as e:
-                    print(f"UI Error: Failed to render victory lolly image: {e}")
-        return self._cached_victory_lolly
+                    print(f"UI Error: Failed to render victory image '{filename}': {e}")
+        return self._cached_victory_images[filename]
 
-    def draw_victory_screen(self, screen, player=None):
+    def draw_victory_screen(self, screen, player=None, victory_type="jelly_snakes"):
         if self._cached_victory_overlay is None:
             self._cached_victory_overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
             self._cached_victory_overlay.fill((0, 0, 0, 220))
         screen.blit(self._cached_victory_overlay, (0, 0))
+
+        is_override = (victory_type == "override_exit")
+        accent_outer = (95, 205, 255) if is_override else (255, 215, 0)
+        accent_inner = (65, 165, 220) if is_override else (255, 185, 30)
+        title_colour = (120, 220, 255) if is_override else (255, 220, 60)
 
         box_w = 780
         box_h = 550
@@ -420,32 +429,45 @@ class UIManager:
 
         dialog_surf = pygame.Surface((box_w, box_h), pygame.SRCALPHA)
         dialog_surf.fill((18, 22, 32, 250))
-        pygame.draw.rect(dialog_surf, (255, 215, 0), (0, 0, box_w, box_h), 4, border_radius=16)
-        pygame.draw.rect(dialog_surf, (255, 185, 30), (6, 6, box_w - 12, box_h - 12), 1, border_radius=12)
+        pygame.draw.rect(dialog_surf, accent_outer, (0, 0, box_w, box_h), 4, border_radius=16)
+        pygame.draw.rect(dialog_surf, accent_inner, (6, 6, box_w - 12, box_h - 12), 1, border_radius=12)
         screen.blit(dialog_surf, (box_x, box_y))
 
-        title_surf = self.font_victory_title.render("--> HEIST COMPLETE! <--", True, (255, 220, 60))
+        title_text = "--> EMERGENCY ESCAPE! <--" if is_override else "--> HEIST COMPLETE! <--"
+        title_surf = self.font_victory_title.render(title_text, True, title_colour)
         screen.blit(title_surf, (box_x + (box_w - title_surf.get_width()) // 2, box_y + 24))
 
         pygame.draw.line(screen, (65, 75, 95), (box_x + 40, box_y + 70), (box_x + box_w - 40, box_y + 70), 2)
 
-        msg_surf = self.font_victory_msg.render("Congratulations! You escaped with a bag of lollies!", True, (120, 255, 170))
+        if is_override:
+            msg_text = "Manual Override Engaged! You escaped through Door X!"
+            icon_filename = "OverrideCrank.png"
+            detail_lines = [
+                "You used the Override Crank to force open the emergency exit!",
+                "You made a clean getaway, leaving the vault behind.",
+                "Sharp maths and quick thinking secured your escape!",
+            ]
+        else:
+            msg_text = "Congratulations! You escaped with a bag of lollies!"
+            icon_filename = "JellySnakes.png"
+            detail_lines = [
+                "You unlocked the School Gates and made your grand getaway!",
+                "All maths obstacles were conquered and the sweet prize is yours.",
+                "The Vault of Lollies Heist was a triumphant success!",
+            ]
+
+        msg_surf = self.font_victory_msg.render(msg_text, True, (120, 255, 170))
         screen.blit(msg_surf, (box_x + (box_w - msg_surf.get_width()) // 2, box_y + 88))
 
         center_x = box_x + box_w // 2
         img_center_y = box_y + 195
-        pygame.draw.circle(screen, (255, 215, 0, 50), (center_x, img_center_y), 54)
-        pygame.draw.circle(screen, (255, 215, 0), (center_x, img_center_y), 54, 2)
+        pygame.draw.circle(screen, (*accent_outer, 50), (center_x, img_center_y), 54)
+        pygame.draw.circle(screen, accent_outer, (center_x, img_center_y), 54, 2)
 
-        lolly_surf = self._get_victory_lolly_surface()
-        if lolly_surf:
-            screen.blit(lolly_surf, (center_x - 40, img_center_y - 40))
+        icon_surf = self._get_victory_image_surface(icon_filename)
+        if icon_surf:
+            screen.blit(icon_surf, (center_x - 40, img_center_y - 40))
 
-        detail_lines = [
-            "You unlocked the School Gates and made your grand getaway!",
-            "All maths obstacles were conquered and the sweet prize is yours.",
-            "The Vault of Lollies Heist was a triumphant success!",
-        ]
         curr_y = box_y + 270
         for line in detail_lines:
             line_surf = self.font_victory_desc.render(line, True, (230, 235, 245))
@@ -461,5 +483,5 @@ class UIManager:
             bg_h = final_surf.get_height() + 20
             bg_rect = pygame.Rect((WINDOW_WIDTH - bg_w) // 2, WINDOW_HEIGHT // 2 + 100, bg_w, bg_h)
             pygame.draw.rect(screen, (18, 24, 34), bg_rect, border_radius=8)
-            pygame.draw.rect(screen, (255, 215, 60), bg_rect, 2, border_radius=8)
+            pygame.draw.rect(screen, accent_outer, bg_rect, 2, border_radius=8)
             screen.blit(final_surf, (bg_rect.x + 20, bg_rect.y + 15))

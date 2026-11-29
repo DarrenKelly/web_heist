@@ -77,6 +77,7 @@ class Game:
 
         # State Machine
         self.state = "name_selection"
+        self.victory_type = "jelly_snakes"
         self.current_interactable = None
         self.user_text = ""
         self.menu_index = 0
@@ -216,7 +217,13 @@ class Game:
             if door_char == "Z":
                 self.sound.play("victory")
                 self.state = "victory"
+                self.victory_type = "jelly_snakes"
                 self.notification = "Vault Door Z breached! You escaped with the bag of lollies!"
+            elif door_char == "X":
+                self.sound.play("victory")
+                self.state = "victory"
+                self.victory_type = "override_exit"
+                self.notification = "Emergency Door X overridden! You escaped!"
             else:
                 self.sound.play("door_open")
                 self.state = "playing"
@@ -345,7 +352,7 @@ class Game:
                 self.screen, self.sin_bin_offences, self.sin_bin_reason, self.sin_bin_end_time
             )
         elif self.state == "victory":
-            self.ui.draw_victory_screen(self.screen, self.world.player)
+            self.ui.draw_victory_screen(self.screen, self.world.player, victory_type=self.victory_type)
 
         pygame.display.flip()
 

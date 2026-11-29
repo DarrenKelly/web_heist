@@ -309,7 +309,8 @@
             "Battering Ram": { type: "slice", idx: 5 },
             "Skeleton Key": { type: "slice", idx: 6 },
             "Key Card": { type: "slice", idx: 7 },
-            "Silver Key": { type: "slice", idx: 8 }
+            "Silver Key": { type: "slice", idx: 8 },
+            "Override Crank": { type: "image", src: "img/OverrideCrank.png" }
         };
 
         function renderItemIcon(itemName) {
@@ -317,6 +318,9 @@
             if (!spec) return "";
             if (spec.type === "single") {
                 return `<span class="key-single"></span>`;
+            }
+            if (spec.type === "image") {
+                return `<span class="key-single" style="background-image: url('${spec.src}');"></span>`;
             }
             const col = spec.idx % 3;
             const row = Math.floor(spec.idx / 3);
