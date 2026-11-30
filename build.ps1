@@ -1,22 +1,26 @@
 # build.ps1 - Maths Heist WebAssembly Build and Asset Sync Script
+param(
+    [switch]$Deploy
+)
+
+$CdnUrl = "https://storage.googleapis.com/maths-heist/cdn/"
+$Bucket = "gs://maths-heist"
+$targetDir = "build\web"
 
 Write-Host "Starting Pygbag build process..." -ForegroundColor Cyan
-# 1. Compile the Python game to WebAssembly (.apk)
-python -X utf8 -m pygbag --build .
+# 1. Build without starting the local server, using self-hosted GCS CDN
+python -X utf8 -m pygbag --build --ume_block 0 --cdn $CdnUrl .
 
 Write-Host "`nSyncing external assets for Scoreboard and HTML overlays..." -ForegroundColor Cyan
-# 2. Ensure the build directory exists
-$targetDir = "build\web"
 if (-not (Test-Path -Path $targetDir)) {
     New-Item -ItemType Directory -Path $targetDir | Out-Null
 }
 
-# 3. Copy standalone root files (Scoreboard, Config, Fonts, Icons)
+# 2. Copy standalone root files (exclude index.html if you want Pygbag's generated index.html)
 $rootFiles = @(
-    "scoreboard.html", 
-    "classes.json", 
-    "favicon.png", 
-    "index.html",
+    "scoreboard.html",
+    "classes.json",
+    "favicon.png",
     "Inter-Regular.ttf"
 )
 
@@ -29,13 +33,11 @@ foreach ($file in $rootFiles) {
     }
 }
 
-# 4. Copy asset and data directories recursively
+# 3. Copy asset and data directories recursively
 $directories = @("img", "data")
 
 foreach ($dir in $directories) {
     if (Test-Path $dir) {
-        # Copy-Item with -Recurse to a new folder name can nest awkwardly in PowerShell, 
-        # so we ensure the destination subfolder exists and copy contents.
         $destPath = "$targetDir\$dir"
         if (-not (Test-Path -Path $destPath)) {
             New-Item -ItemType Directory -Path $destPath | Out-Null
@@ -47,6 +49,17 @@ foreach ($dir in $directories) {
     }
 }
 
-Write-Host "`nBuild complete! Assets are synced to build\web\." -ForegroundColor Cyan
-Write-Host "Run your local server to test:" -ForegroundColor DarkGray
-Write-Host "python -m http.server 8080 --directory build/web" -ForegroundColor White
+# 4. Optional deployment to Google Cloud Storage
+if ($Deploy) {
+    Write-Host "`nUploading build and CDN assets to $Bucket..." -ForegroundColor Cyan
+    if (Test-Path "cdn") {
+        gcloud storage cp --recursive .\cdn "$Bucket/"
+        gcloud storage objects update "$Bucket/cdn/**/*.wasm" --content-type="application/wasm"
+    }
+    gcloud storage cp --recursive "$targetDir\*" "$Bucket/"
+    Write-Host "Deployment complete!" -ForegroundColor Green
+} else {
+    Write-Host "`nBuild complete! Assets are synced to $targetDir\." -ForegroundColor Cyan
+    Write-Host "To deploy to GCS, run: .\build.ps1 -Deploy" -ForegroundColor DarkGray
+    Write-Host "Or test locally with: python -m http.server 8080 --directory build/web" -ForegroundColor White
+}

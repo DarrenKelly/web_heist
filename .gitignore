@@ -8,3 +8,6 @@ build/
 classes.json
 students.json
 *_students.json
+
+# local admin only 
+download_pygbag_cdn.ps1

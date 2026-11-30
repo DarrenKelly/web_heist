@@ -240,10 +240,10 @@ def load_students_json(filename="students.json"):
     ]
 
     fallback_candidates = [
+        os.path.join(base_dir, "data", "rosters", "students.json"),
+        os.path.join("data", "rosters", "students.json"),
         os.path.join(base_dir, "students.json"),
         "students.json",
-        os.path.join(base_dir, "data", "rosters", "7mat2_students.json"),
-        os.path.join("data", "rosters", "7mat2_students.json"),
     ]
 
     def extract_names_from_file(path):
