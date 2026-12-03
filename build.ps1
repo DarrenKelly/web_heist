@@ -1,22 +1,99 @@
 # build.ps1 - Maths Heist WebAssembly Build and Asset Sync Script
 param(
-    [switch]$Deploy
+    [switch]$Deploy,
+    [switch]$SkipBytecode
 )
 
-$CdnUrl = "https://storage.googleapis.com/maths-heist/cdn/"
-$Bucket = "gs://maths-heist"
-$targetDir = "build\web"
+$ErrorActionPreference = "Stop"
 
-Write-Host "Starting Pygbag build process..." -ForegroundColor Cyan
-# 1. Build without starting the local server, using self-hosted GCS CDN
-python -X utf8 -m pygbag --build --ume_block 0 --cdn $CdnUrl .
+$CdnUrl      = "https://storage.googleapis.com/maths-heist/cdn/"
+$Bucket      = "gs://maths-heist"
+$projectName = (Get-Item -Path ".").Name
+$stageRoot   = "build\stage"
+$stageDir    = Join-Path $stageRoot $projectName
+$targetDir   = "build\web"
+$cacheDir    = "build\web-cache"
 
-Write-Host "`nSyncing external assets for Scoreboard and HTML overlays..." -ForegroundColor Cyan
-if (-not (Test-Path -Path $targetDir)) {
-    New-Item -ItemType Directory -Path $targetDir | Out-Null
+# 1. Clean previous build and Pygbag cache to prevent stale index.html / assets
+Write-Host "Cleaning previous build artefacts and cache..." -ForegroundColor Cyan
+foreach ($path in @($targetDir, $cacheDir, $stageRoot)) {
+    if (Test-Path $path) {
+        Remove-Item -Path $path -Recurse -Force
+        Write-Host " [-] Removed $path" -ForegroundColor DarkGray
+    }
 }
 
-# 2. Copy standalone root files (exclude index.html if you want Pygbag's generated index.html)
+# 2. Stage project files into a clean folder preserving the archive name ($projectName)
+Write-Host "`nStaging project files into $stageDir..." -ForegroundColor Cyan
+New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+
+robocopy "." "$stageDir" /E /NFL /NDL /NJH /NJS /NC /NS `
+    /XD build .git .venv venv __pycache__ cdn .vscode .idea `
+    /XF *.tar.gz *.apk *.ps1 .gitignore | Out-Null
+
+if ($LASTEXITCODE -ge 8) {
+    throw "Robocopy failed while staging files (exit code $LASTEXITCODE)."
+}
+
+# 3. Compile Python modules to 3.12 .pyc bytecode and strip readable .py source
+$pyVer = (python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')").Trim()
+
+if ($SkipBytecode) {
+    Write-Host " [!] -SkipBytecode set: packing readable .py source files." -ForegroundColor Yellow
+} elseif ($pyVer -ne "3.12") {
+    Write-Host " [!] Local Python is $pyVer, but Pygbag WASM runs 3.12. Skipping .pyc compilation to prevent magic-number import errors." -ForegroundColor Yellow
+} else {
+    Write-Host "Compiling Python modules to 3.12 bytecode (.pyc)..." -ForegroundColor Cyan
+
+    # Move main.py to _heist_entry.py so it can be compiled while leaving a thin launcher for Pygbag
+    Move-Item -Path "$stageDir\main.py" -Destination "$stageDir\_heist_entry.py" -Force
+
+    python -X utf8 -m compileall -b -q -f "$stageDir"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Bytecode compilation failed (exit code $LASTEXITCODE)."
+    }
+
+    # Remove all plain-text .py source files from the staged payload
+    Get-ChildItem -Path $stageDir -Filter "*.py" -Recurse | Remove-Item -Force
+
+    # Write minimal main.py bootstrapper so Pygbag detects pygame + asyncio wheels
+    $launcherCode = @"
+import asyncio
+import pygame
+import _heist_entry
+
+
+async def main():
+    await asyncio.sleep(0)
+    await _heist_entry.main()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+"@
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $stageDir) "main.py"), $launcherCode, $utf8NoBom)
+    Write-Host " [+] Compiled modules to .pyc and stripped source .py files." -ForegroundColor Green
+}
+
+# 4. Run Pygbag against the staged folder with UME blocking disabled
+Write-Host "`nStarting Pygbag build process (--ume_block 0)..." -ForegroundColor Cyan
+python -X utf8 -m pygbag --build --ume_block 0 --cdn $CdnUrl "$stageDir"
+if ($LASTEXITCODE -ne 0) {
+    throw "Pygbag build failed (exit code $LASTEXITCODE)."
+}
+
+# Move Pygbag output from staging into build\web and remove temporary staging dir
+$stagedWeb = Join-Path $stageDir "build\web"
+if (-not (Test-Path $stagedWeb)) {
+    throw "Expected Pygbag output directory '$stagedWeb' was not created."
+}
+New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+Copy-Item -Path "$stagedWeb\*" -Destination $targetDir -Recurse -Force
+Remove-Item -Path $stageRoot -Recurse -Force
+
+# 5. Sync external assets for Scoreboard and HTML overlays
+Write-Host "`nSyncing external assets for Scoreboard and HTML overlays..." -ForegroundColor Cyan
 $rootFiles = @(
     "scoreboard.html",
     "classes.json",
@@ -33,7 +110,6 @@ foreach ($file in $rootFiles) {
     }
 }
 
-# 3. Copy asset and data directories recursively
 $directories = @("img", "data")
 
 foreach ($dir in $directories) {
@@ -49,7 +125,7 @@ foreach ($dir in $directories) {
     }
 }
 
-# 4. Optional deployment to Google Cloud Storage
+# 6. Optional deployment to Google Cloud Storage
 if ($Deploy) {
     Write-Host "`nUploading build and CDN assets to $Bucket..." -ForegroundColor Cyan
     if (Test-Path "cdn") {

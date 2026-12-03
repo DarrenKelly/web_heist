@@ -3,9 +3,11 @@
 """
 
 import os
+import sys
 import array
 import random
 import math
+import platform
 import pygame
 
 
@@ -25,9 +27,57 @@ class SoundManager:
     def __init__(self):
         self.sounds = {}
         self.muted = False
-        self.enabled = pygame.mixer.get_init() is not None
-        if not self.enabled:
+        self.enabled = False
+        self._init_attempts = 0
+        self._max_init_attempts = 3
+
+        self._install_web_audio_unlocker()
+        self._ensure_ready()
+
+    def _install_web_audio_unlocker(self):
+        """Resumes Emscripten's suspended WebAudio context on the first user gesture."""
+        if sys.platform != "emscripten":
             return
+        try:
+            platform.window.eval("""
+                (function() {
+                    if (window._heistAudioUnlockInstalled) return;
+                    window._heistAudioUnlockInstalled = true;
+                    function unlockAudio() {
+                        var candidates = [
+                            window.SDL2 && window.SDL2.audioContext,
+                            window.Module && window.Module.SDL2 && window.Module.SDL2.audioContext,
+                            window.audioContext
+                        ];
+                        for (var i = 0; i < candidates.length; i++) {
+                            var ctx = candidates[i];
+                            if (ctx && ctx.state === 'suspended') {
+                                ctx.resume().catch(function() {});
+                            }
+                        }
+                    }
+                    window.addEventListener('keydown', unlockAudio, true);
+                    window.addEventListener('pointerdown', unlockAudio, true);
+                })();
+            """)
+        except Exception:
+            pass
+
+    def _ensure_ready(self):
+        if self.enabled:
+            return True
+        if self._init_attempts >= self._max_init_attempts:
+            return False
+
+        self._init_attempts += 1
+        if pygame.mixer.get_init() is None:
+            try:
+                pygame.mixer.init()
+            except pygame.error:
+                return False
+
+        if pygame.mixer.get_init() is None:
+            return False
 
         base_dir = os.path.dirname(os.path.abspath(__file__))
         sounds_dir = os.path.join(base_dir, "sounds")
@@ -37,6 +87,9 @@ class SoundManager:
             if loaded_sound is None:
                 loaded_sound = self._synthesise_90s_fallback(event_name)
             self.sounds[event_name] = loaded_sound
+
+        self.enabled = True
+        return True
 
     def _try_load_file(self, base_dir, sounds_dir, filename):
         stem = os.path.splitext(filename)[0]
@@ -152,13 +205,17 @@ class SoundManager:
         return None
 
     def play(self, event_name):
-        if not self.enabled or self.muted:
+        if self.muted:
+            return
+        if not self.enabled and not self._ensure_ready():
             return
         snd = self.sounds.get(event_name)
         if snd:
-            snd.play()
+            try:
+                snd.play()
+            except pygame.error:
+                pass
 
     def toggle_mute(self):
         self.muted = not self.muted
         return self.muted
-

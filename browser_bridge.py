@@ -35,7 +35,7 @@ def detect_class_id():
     return class_id
 
 
-def send_telemetry(class_id, player_id, player, state):
+def send_telemetry(class_id, player_id, player, state, victory_type=None):
     """
     Sends an anonymised HTTP PUT request to Firebase Realtime Database using
     the student's integer array index (player_id) so no student names are ever
@@ -55,6 +55,7 @@ def send_telemetry(class_id, player_id, player, state):
         "inventory": list(getattr(player, "inventory", [])),
         "sin_binned": state == "sin_bin",
         "escaped": state == "victory",
+        "victory_type": victory_type if state == "victory" else None,
         "updated_at": int(time.time()),
     })
 

@@ -42,7 +42,11 @@ class Game:
         # Pre-initialise mixer for crisp low-latency 1990s retro audio
         pygame.mixer.pre_init(44100, -16, 1, 512)
         pygame.init()
-        pygame.mixer.init()
+        try:
+            if not pygame.mixer.get_init():
+                pygame.mixer.init()
+        except pygame.error as e:
+            log_diag("WARN", f"Audio mixer deferred at startup: {e}")
 
         self.screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
         pygame.display.set_caption("Maths Heist: The MCE Lolly Vault")
@@ -89,7 +93,13 @@ class Game:
         self.notification_timer = time.time() + duration
 
     def _send_telemetry(self):
-        send_telemetry(self.class_id, self.player_id, self.world.player, self.state)
+        send_telemetry(
+            self.class_id,
+            self.player_id,
+            self.world.player,
+            self.state,
+            victory_type=self.victory_type if self.state == "victory" else None,
+        )
 
     def _show_door_locked_popup(self, door_item):
         door_char = getattr(door_item, "door_char", "?")
@@ -359,8 +369,14 @@ class Game:
     async def run(self):
         running = True
         focus_lost_event = getattr(pygame, "WINDOWFOCUSLOST", None)
+        last_frame_time = time.time()
 
         while running:
+            now = time.time()
+            if self.state == "question" and now - last_frame_time > 1.5:
+                self._trigger_sin_bin("Game loop paused or tab backgrounded!")
+            last_frame_time = now
+
             keys = pygame.key.get_pressed()
             self._check_focus_and_sin_bin()
 

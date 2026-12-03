@@ -273,8 +273,6 @@ def allocate_tiered_questions(questions, door_z_list, chest_list, key_door_list,
 def check_answer(user_input, accepted_answers):
     if not user_input:
         return False
-    if user_input.strip() == "~*":
-        return True
     u = user_input.strip().lower().replace("−", "-").replace("–", "-")
     for ans in accepted_answers:
         a = str(ans).strip().lower().replace("−", "-").replace("–", "-")

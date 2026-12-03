@@ -203,6 +203,11 @@
             color: #000;
         }
 
+        .tag-escaped-override {
+            background: var(--blue);
+            color: #000;
+        }
+
         .inventory-row {
             display: flex;
             flex-wrap: wrap;
@@ -286,7 +291,7 @@
         const FIREBASE_URL = "https://maths-heist-telemetry-default-rtdb.asia-southeast1.firebasedatabase.app";
 
         const urlParams = new URLSearchParams(window.location.search);
-        const classId = (urlParams.get('class') || '7MAT2').trim();
+        const classId = (urlParams.get('class') || '7MAT2').trim().toUpperCase();
 
         const gameUrl = new URL("index.html", window.location.href);
         if (classId !== "DEFAULT") {
@@ -459,7 +464,11 @@
                 if (p.sin_binned) {
                     statusBadge = `<span class="status-tag tag-sinbin">Sin-Binned</span>`;
                 } else if (p.escaped) {
-                    statusBadge = `<span class="status-tag tag-escaped">Escaped!</span>`;
+                    if (p.victory_type === "override_exit") {
+                        statusBadge = `<span class="status-tag tag-escaped-override">Escaped without Jelly Snakes!</span>`;
+                    } else {
+                        statusBadge = `<span class="status-tag tag-escaped">Escaped with Jelly Snakes!</span>`;
+                    }
                 }
 
                 const invItems = Array.isArray(p.inventory) ? p.inventory : [];
