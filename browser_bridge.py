@@ -4,10 +4,13 @@ Browser / Emscripten Interop, Focus-Loss Anti-AI Tracking, and Firebase Telemetr
 
 import json
 import platform
+import random
 import sys
 import time
 import urllib.parse
-from config import FIREBASE_URL
+from config import FIREBASE_URL, FIREBASE_WEB_API_KEY, log_diag
+
+_FOCUS_TOKEN = ""
 
 
 def detect_class_id():
@@ -29,112 +32,391 @@ def detect_class_id():
             params = urllib.parse.parse_qs(parsed.query)
             class_id = params.get("class", ["DEFAULT"])[0]
         except Exception as e:
-            print(f"Error reading URL parameters or setting styles: {e}")
+            log_diag("WARN", f"Error reading URL parameters or setting styles: {e}")
     elif len(sys.argv) > 1:
         class_id = sys.argv[1]
     return class_id
 
 
-def send_telemetry(class_id, player_id, player, state, victory_type=None):
-    """
-    Sends an anonymised HTTP PUT request to Firebase Realtime Database using
-    the student's integer array index (player_id) so no student names are ever
-    stored in the database. Replaces prior status for that user.
-    """
+def init_firebase_auth(class_id):
+    """Installs the JS bridge for Firebase Anonymous Auth, slot claiming, and telemetry."""
+    if sys.platform != "emscripten":
+        return
+    if not FIREBASE_URL or not FIREBASE_WEB_API_KEY or "PASTE_YOUR" in FIREBASE_WEB_API_KEY:
+        log_diag("WARN", "FIREBASE_WEB_API_KEY not configured; telemetry auth disabled.")
+        return
+
+    safe_class = urllib.parse.quote(str(class_id).strip().upper())
+    js_code = r"""
+    (function() {
+        if (window.__heistAuth) return;
+        const API_KEY = "__API_KEY__";
+        const FB_URL = "__FB_URL__".replace(/\/+$/, "");
+        const CLASS_ID = "__CLASS_ID__";
+        const STORAGE_KEY = "heist_anon_auth_v1";
+
+        const state = {
+            uid: "",
+            idToken: "",
+            refreshToken: "",
+            expiresAt: 0,
+            claimedJson: "{}",
+            claimResult: "",
+            kicked: false,
+            _signingIn: null
+        };
+
+        function loadCached() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) return;
+                const parsed = JSON.parse(raw);
+                if (parsed.uid && parsed.refreshToken) {
+                    state.uid = parsed.uid;
+                    state.idToken = parsed.idToken || "";
+                    state.refreshToken = parsed.refreshToken;
+                    state.expiresAt = parsed.expiresAt || 0;
+                }
+            } catch (e) {}
+        }
+
+        function saveCached() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                    uid: state.uid,
+                    idToken: state.idToken,
+                    refreshToken: state.refreshToken,
+                    expiresAt: state.expiresAt
+                }));
+            } catch (e) {}
+        }
+
+        async function ensureSignedIn() {
+            const now = Date.now();
+            if (state.idToken && now < state.expiresAt - 60000) return true;
+            if (state._signingIn) return state._signingIn;
+
+            state._signingIn = (async () => {
+                try {
+                    if (state.refreshToken) {
+                        const r = await fetch("https://securetoken.googleapis.com/v1/token?key=" + API_KEY, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                            body: "grant_type=refresh_token&refresh_token=" + encodeURIComponent(state.refreshToken)
+                        });
+                        if (r.ok) {
+                            const d = await r.json();
+                            state.uid = d.user_id;
+                            state.idToken = d.id_token;
+                            state.refreshToken = d.refresh_token;
+                            state.expiresAt = Date.now() + (parseInt(d.expires_in, 10) || 3600) * 1000;
+                            saveCached();
+                            return true;
+                        }
+                    }
+                    const r = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=" + API_KEY, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ returnSecureToken: true })
+                    });
+                    if (!r.ok) return false;
+                    const d = await r.json();
+                    state.uid = d.localId;
+                    state.idToken = d.idToken;
+                    state.refreshToken = d.refreshToken;
+                    state.expiresAt = Date.now() + (parseInt(d.expiresIn, 10) || 3600) * 1000;
+                    saveCached();
+                    return true;
+                } catch (e) {
+                    console.warn("Auth error:", e);
+                    return false;
+                } finally {
+                    state._signingIn = null;
+                }
+            })();
+            return state._signingIn;
+        }
+
+        async function pollClaimed() {
+            try {
+                const r = await fetch(`${FB_URL}/classes/${CLASS_ID}/players.json`);
+                if (r.ok) {
+                    const data = await r.json();
+                    const map = {};
+                    if (Array.isArray(data)) {
+                        data.forEach((v, i) => { if (v) map[String(i)] = v; });
+                    } else if (data && typeof data === "object") {
+                        Object.keys(data).forEach(k => { if (data[k]) map[k] = data[k]; });
+                    }
+                    state.claimedJson = JSON.stringify(map);
+                }
+            } catch (e) {}
+        }
+
+        async function claimSlot(playerId, isResume) {
+            state.claimResult = "";
+            const ok = await ensureSignedIn();
+            if (!ok) {
+                state.claimResult = "ERROR";
+                return;
+            }
+            if (isResume) {
+                state.claimResult = "OK";
+                return;
+            }
+            const body = {};
+            body["players/" + playerId] = {
+                id: playerId,
+                owner_uid: state.uid,
+                score: 0,
+                inventory: [],
+                sin_binned: false,
+                escaped: false,
+                updated_at: Math.floor(Date.now() / 1000)
+            };
+            body["claimed_by/" + state.uid] = String(playerId);
+
+            try {
+                const r = await fetch(`${FB_URL}/classes/${CLASS_ID}.json?auth=${state.idToken}`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(body)
+                });
+                if (r.ok) {
+                    state.claimResult = "OK";
+                } else {
+                    await pollClaimed();
+                    state.claimResult = "DENIED";
+                }
+            } catch (e) {
+                state.claimResult = "ERROR";
+            }
+        }
+
+        async function sendTelemetry(playerId, payload) {
+            const ok = await ensureSignedIn();
+            if (!ok) return;
+            payload.owner_uid = state.uid;
+            try {
+                const r = await fetch(`${FB_URL}/classes/${CLASS_ID}/players/${playerId}.json?auth=${state.idToken}`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+                if (r.status === 401 || r.status === 403) {
+                    state.kicked = true;
+                }
+            } catch (e) {
+                console.warn("Telemetry error:", e);
+            }
+        }
+
+        loadCached();
+        ensureSignedIn().then(() => pollClaimed());
+
+        window.__heistAuth = {
+            getUid: () => state.uid || "",
+            getClaimedJson: () => state.claimedJson || "{}",
+            pollClaimed,
+            claimSlot,
+            popClaimResult: () => { const r = state.claimResult; state.claimResult = ""; return r; },
+            popKicked: () => { const k = state.kicked; state.kicked = false; return k ? "1" : "0"; },
+            sendTelemetry
+        };
+    })();
+    """.replace("__API_KEY__", FIREBASE_WEB_API_KEY) \
+       .replace("__FB_URL__", FIREBASE_URL) \
+       .replace("__CLASS_ID__", safe_class)
+
+    try:
+        platform.window.eval(js_code)
+    except Exception as e:
+        log_diag("WARN", f"Could not install Firebase Auth bridge: {e}")
+
+
+def get_claimed_state(trigger_poll=False):
+    """Returns (my_uid, claimed_players_dict) from the JS bridge."""
+    if sys.platform != "emscripten":
+        return "", {}
+    try:
+        uid = str(platform.window.eval("window.__heistAuth ? window.__heistAuth.getUid() : ''"))
+        raw = str(platform.window.eval("window.__heistAuth ? window.__heistAuth.getClaimedJson() : '{}'"))
+        parsed = json.loads(raw)
+        claimed = {int(k): v for k, v in parsed.items() if str(k).isdigit() and isinstance(v, dict)}
+        if trigger_poll:
+            platform.window.eval("window.__heistAuth && window.__heistAuth.pollClaimed();")
+        return uid, claimed
+    except Exception as e:
+        log_diag("WARN", f"Error syncing claimed slots: {e}")
+        return "", {}
+
+
+def start_slot_claim(player_id, is_resume=False):
+    if sys.platform != "emscripten":
+        return
+    try:
+        flag = "true" if is_resume else "false"
+        platform.window.eval(f"window.__heistAuth && window.__heistAuth.claimSlot({int(player_id)}, {flag});")
+    except Exception as e:
+        log_diag("WARN", f"Error starting slot claim: {e}")
+
+
+def pop_claim_result():
+    if sys.platform != "emscripten":
+        return ""
+    try:
+        return str(platform.window.eval("window.__heistAuth ? window.__heistAuth.popClaimResult() : ''"))
+    except Exception:
+        return ""
+
+
+def pop_kicked_flag():
+    if sys.platform != "emscripten":
+        return False
+    try:
+        return str(platform.window.eval("window.__heistAuth ? window.__heistAuth.popKicked() : '0'")) == "1"
+    except Exception:
+        return False
+
+
+def send_telemetry( class_id, player_id, player, state, victory_type=None,
+                    opened_doors=None, solved_chests=None, rescued_npcs=None,
+                    sin_bin_offences=0, sin_bin_until=0,
+                ):
     if sys.platform != "emscripten" or not player:
         return
     if not FIREBASE_URL or "YOUR-FIREBASE-PROJECT-ID" in FIREBASE_URL:
         return
 
-    safe_class = urllib.parse.quote(str(class_id).strip().upper())
-    endpoint = f"{FIREBASE_URL.rstrip('/')}/classes/{safe_class}/players/{player_id}.json"
-
-    payload = json.dumps({
-        "id": player_id,
-        "score": getattr(player, "score", 0),
-        "inventory": list(getattr(player, "inventory", [])),
+    payload_dict = {
+        "id": int(player_id),
+        "score": max(0, min(50000, int(getattr(player, "score", 0)))),
+        "inventory": [str(x)[:40] for x in getattr(player, "inventory", [])][:100],
         "sin_binned": state == "sin_bin",
         "escaped": state == "victory",
-        "victory_type": victory_type if state == "victory" else None,
         "updated_at": int(time.time()),
-    })
+        "sin_bin_offences": max(0, min(99, int(sin_bin_offences or 0))),
+        "sin_bin_until": max(0, int(sin_bin_until or 0)),
+    }
+    if state == "victory" and victory_type:
+        payload_dict["victory_type"] = str(victory_type)[:32]
+    if opened_doors:
+        payload_dict["opened_doors"] = [str(d)[:16] for d in opened_doors][:100]
+    if solved_chests:
+        payload_dict["solved_chests"] = [str(c)[:40] for c in solved_chests][:100]
+    if rescued_npcs:
+        payload_dict["rescued_npcs"] = [str(n)[:40] for n in rescued_npcs][:100]
 
-    js_code = f"""
-    fetch({json.dumps(endpoint)}, {{
-        method: 'PUT',
-        headers: {{ 'Content-Type': 'application/json' }},
-        body: {json.dumps(payload)}
-    }}).catch(function(err) {{ console.warn('Telemetry error:', err); }});
-    """
     try:
-        platform.window.eval(js_code)
+        platform.window.eval(
+            f"window.__heistAuth && window.__heistAuth.sendTelemetry({int(player_id)}, {json.dumps(payload_dict)});"
+        )
     except Exception as e:
-        print(f"Telemetry error: {e}")
+        log_diag("WARN", f"Telemetry error: {e}")
 
 
 def init_focus_tracker():
     """
-    Registers persistent JavaScript blur and visibilitychange listeners on both
-    window and window.top so focus loss is latched even if Chrome suspends
-    requestAnimationFrame while the student is in another tab or snipping tool.
+    Registers persistent JavaScript blur and visibilitychange listeners inside
+    a private closure so students cannot overwrite the state flag from DevTools.
     """
+    global _FOCUS_TOKEN
+    _FOCUS_TOKEN = hex(random.getrandbits(64))
     if sys.platform == "emscripten":
+        js_code = r"""
+            (function() {
+                if (window.__hChk) return;
+                const TOKEN = "__TOKEN__";
+                let lost = false;
+                const mark = () => { lost = true; };
+
+                window.addEventListener('blur', mark);
+                document.addEventListener('visibilitychange', function() {
+                    if (document.hidden || document.visibilityState !== 'visible') {
+                        lost = true;
+                    }
+                });
+                try {
+                    if (window.top && window.top !== window) {
+                        window.top.addEventListener('blur', mark);
+                        window.top.document.addEventListener('visibilitychange', function() {
+                            if (window.top.document.hidden) lost = true;
+                        });
+                    }
+                } catch (e) {}
+
+                Object.defineProperty(window, '__hChk', {
+                    configurable: false,
+                    writable: false,
+                    value: function(cmd, tok) {
+                        if (cmd === "reset") {
+                            if (tok === TOKEN) lost = false;
+                            return "0";
+                        }
+                        let topHidden = false;
+                        let topFocused = true;
+                        try {
+                            if (window.top && window.top !== window) {
+                                topHidden = !!window.top.document.hidden;
+                                topFocused = window.top.document.hasFocus();
+                            }
+                        } catch (e) {}
+
+                        const nativeOk = Function.prototype.toString.call(document.hasFocus).includes('[native code]');
+                        if (!nativeOk || lost || document.hidden || !document.hasFocus() || topHidden || !topFocused) {
+                            lost = false;
+                            return "1";
+                        }
+                        return "0";
+                    }
+                });
+            })();
+        """.replace("__TOKEN__", _FOCUS_TOKEN)
         try:
-            platform.window.eval("""
-                (function() {
-                    if (window._heistTrackerInstalled) return;
-                    window._heistTrackerInstalled = true;
-                    window._heistFocusLost = false;
-                    function markLost() { window._heistFocusLost = true; }
-                    window.addEventListener('blur', markLost);
-                    document.addEventListener('visibilitychange', function() {
-                        if (document.hidden || document.visibilityState !== 'visible') {
-                            window._heistFocusLost = true;
-                        }
-                    });
-                    try {
-                        if (window.top && window.top !== window) {
-                            window.top.addEventListener('blur', markLost);
-                            window.top.document.addEventListener('visibilitychange', function() {
-                                if (window.top.document.hidden) window._heistFocusLost = true;
-                            });
-                        }
-                    } catch (e) {}
-                })();
-            """)
+            platform.window.eval(js_code)
         except Exception as e:
-            print(f"[WARN] Could not install JS focus tracker: {e}")
+            log_diag("WARN", f"Could not install JS focus tracker: {e}")
 
 
 def reset_focus_latch():
     if sys.platform == "emscripten":
         try:
-            platform.window.eval("window._heistFocusLost = false;")
+            platform.window.eval(f'window.__hChk && window.__hChk("reset", "{_FOCUS_TOKEN}");')
         except Exception as e:
-            print(f"Error resetting focus latch in JS: {e}")
+            log_diag("WARN", f"Error resetting focus latch in JS: {e}")
 
 
 def check_browser_focus_lost():
     if sys.platform == "emscripten":
         try:
-            res = platform.window.eval("""
-                (function() {
-                    var topHidden = false;
-                    var topFocused = true;
-                    try {
-                        if (window.top && window.top !== window) {
-                            topHidden = !!window.top.document.hidden;
-                            topFocused = window.top.document.hasFocus();
-                        }
-                    } catch (e) {}
-                    if (window._heistFocusLost || document.hidden || !document.hasFocus() || topHidden || !topFocused) {
-                        window._heistFocusLost = false;
-                        return "1";
-                    }
-                    return "0";
-                })()
-            """)
+            res = platform.window.eval('window.__hChk ? window.__hChk("check") : "1";')
             return str(res) == "1"
         except Exception as e:
-            print(f"Focus check error: {e}")
+            log_diag("WARN", f"Focus check error: {e}")
     return False
+
+
+def is_browser_window_maximised():
+    """
+    Checks that the browser window occupies at least 85% of available screen
+    width and 75% of available screen height (to prevent side-by-side split
+    screen with an AI or calculator window). Always returns True off-web.
+    """
+    if sys.platform != "emscripten":
+        return True
+    try:
+        res = platform.window.eval("""
+            (function() {
+                var w = window;
+                try {
+                    if (window.top && window.top.outerWidth) w = window.top;
+                } catch (e) {}
+                var scr = w.screen || window.screen;
+                if (!scr || !scr.availWidth || !scr.availHeight) return "1";
+                return (w.outerWidth >= scr.availWidth * 0.85 && w.outerHeight >= scr.availHeight * 0.75) ? "1" : "0";
+            })()
+        """)
+        return str(res) == "1"
+    except Exception as e:
+        log_diag("WARN", f"Window size check error: {e}")
+        return True

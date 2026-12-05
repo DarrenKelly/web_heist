@@ -11,3 +11,7 @@ students.json
 
 # local admin only 
 download_pygbag_cdn.ps1
+
+#secrets
+firebase_secrets.py
+firebase_config.js

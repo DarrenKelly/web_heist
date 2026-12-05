@@ -79,7 +79,11 @@ class UIManager:
         num_cols = min(4, max(1, (total_names + 8) // 9))
         return (total_names + num_cols - 1) // num_cols
 
-    def draw_name_selection(self, screen, class_config, all_student_names, menu_index):
+    def draw_name_selection(
+            self, screen, class_config, all_student_names, menu_index,
+            claimed_players=None, my_uid="", claim_pending=False, claim_error=""
+        ):
+        claimed_players = claimed_players or {}
         screen.fill((14, 18, 26))
 
         title_surf = self.font_menu_title.render("MATHS HEIST: THE VAULT OF LOLLIES", True, (255, 215, 60))
@@ -113,22 +117,46 @@ class UIManager:
             cy = start_y + row * (card_h + gap_y)
             rect = pygame.Rect(cx, cy, card_w, card_h)
 
-            if idx == menu_index:
-                pygame.draw.rect(screen, (35, 75, 125), rect, border_radius=6)
-                pygame.draw.rect(screen, (255, 215, 60), rect, 2, border_radius=6)
-                txt_surf = self.font_menu_name.render(f">> {name}", True, (255, 255, 255))
-            else:
-                pygame.draw.rect(screen, (22, 28, 38), rect, border_radius=6)
-                pygame.draw.rect(screen, (50, 62, 80), rect, 1, border_radius=6)
-                txt_surf = self.font_menu_name.render(name, True, (190, 200, 220))
+            claimed_info = claimed_players.get(idx)
+            is_mine = bool(claimed_info and my_uid and claimed_info.get("owner_uid") == my_uid)
+            is_taken = bool(claimed_info and not is_mine)
 
-            screen.blit(txt_surf, (cx + 12, cy + (card_h - txt_surf.get_height()) // 2))
+            tag = " [YOU]" if is_mine else (" [USED]" if is_taken else "")
+            prefix = ">> " if idx == menu_index else ""
+            label = f"{prefix}{name}{tag}"
+
+            if idx == menu_index:
+                bg = (60, 35, 35) if is_taken else ((25, 85, 55) if is_mine else (35, 75, 125))
+                border = (200, 80, 80) if is_taken else ((80, 230, 140) if is_mine else (255, 215, 60))
+                txt_col = (210, 140, 140) if is_taken else (255, 255, 255)
+                border_w = 2
+            elif is_taken:
+                bg, border, txt_col, border_w = (18, 20, 26), (45, 45, 52), (95, 100, 112), 1
+            elif is_mine:
+                bg, border, txt_col, border_w = (20, 48, 36), (70, 190, 120), (150, 245, 185), 1
+            else:
+                bg, border, txt_col, border_w = (22, 28, 38), (50, 62, 80), (190, 200, 220), 1
+
+            pygame.draw.rect(screen, bg, rect, border_radius=6)
+            pygame.draw.rect(screen, border, rect, border_w, border_radius=6)
+
+            txt_surf = self.font_menu_name.render(label, True, txt_col)
+            clip_area = pygame.Rect(0, 0, min(txt_surf.get_width(), card_w - 20), txt_surf.get_height())
+            screen.blit(txt_surf, (cx + 10, cy + (card_h - txt_surf.get_height()) // 2), area=clip_area)
+
+        if claim_pending:
+            status_surf = self.font_menu_hint.render("Locking agent slot with server...", True, (255, 220, 100))
+            screen.blit(status_surf, (WINDOW_WIDTH // 2 - status_surf.get_width() // 2, WINDOW_HEIGHT - 78))
+        elif claim_error:
+            err_surf = self.font_menu_hint.render(claim_error, True, (255, 105, 105))
+            screen.blit(err_surf, (WINDOW_WIDTH // 2 - err_surf.get_width() // 2, WINDOW_HEIGHT - 78))
 
         hint_surf = self.font_menu_hint.render(
-            "Use Arrow Keys [Up/Down/Left/Right] to Navigate  |  Press ENTER or SPACE to Select Agent",
+            "Use Arrow Keys or WASD to Navigate  |  Press ENTER or SPACE to Select Agent",
             True, (170, 185, 205)
         )
         screen.blit(hint_surf, (WINDOW_WIDTH // 2 - hint_surf.get_width() // 2, WINDOW_HEIGHT - 45))
+
 
     def draw_sin_bin_overlay(self, screen, offences, reason, end_time):
         if self._cached_sin_bin_overlay is None:
@@ -258,8 +286,11 @@ class UIManager:
 
         mute_status = " [M: Muted]" if sound.muted else " [M: Audio On]"
         if notification and time.time() < notification_timer:
-            notif_surf = self.font_default.render(notification, True, (255, 235, 100))
-            screen.blit(notif_surf, (20, 42))
+            notif_font = self.font_default
+            if notif_font.size(notification)[0] > WINDOW_WIDTH - 40:
+                notif_font = self.font_hint
+            notif_surf = notif_font.render(notification, True, (255, 235, 100))
+            screen.blit(notif_surf, (20, 44 if notif_font is self.font_hint else 42))
         else:
             if self._cached_hint_muted != sound.muted:
                 self._cached_hint_muted = sound.muted

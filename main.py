@@ -7,15 +7,22 @@ import asyncio
 import random
 import sys
 import time
+
 import pygame
 
 from audio import SoundManager
 from browser_bridge import (
     check_browser_focus_lost,
     detect_class_id,
+    get_claimed_state,
+    init_firebase_auth,
     init_focus_tracker,
+    is_browser_window_maximised,
+    pop_claim_result,
+    pop_kicked_flag,
     reset_focus_latch,
     send_telemetry,
+    start_slot_claim,
 )
 from config import (
     FPS,
@@ -29,11 +36,20 @@ from config import (
 )
 from door import Door
 from environment import World
+from question_generators import REGISTRY
 from questions import check_answer, load_questions_for_class, parameterise_question
 from ui import UIManager
 
 auto_open_for_testing = False
 
+
+def _extract_str_set(snapshot, key):
+    raw = snapshot.get(key) if isinstance(snapshot, dict) else None
+    if isinstance(raw, list):
+        return {str(v) for v in raw if v is not None}
+    if isinstance(raw, dict):
+        return {str(v) for v in raw.values() if v is not None}
+    return set()
 
 class Game:
     def __init__(self, class_id="DEFAULT"):
@@ -78,6 +94,13 @@ class Game:
         self.sin_bin_end_time = 0.0
         self.sin_bin_duration = 0
         self.sin_bin_reason = ""
+        self.focus_guard_until = 0.0
+        self.focus_guard_item = None
+
+        # Checkpoint Persistence State
+        self.opened_doors = set()
+        self.solved_chests = set()
+        self.rescued_npcs = set()
 
         # State Machine
         self.state = "name_selection"
@@ -86,11 +109,36 @@ class Game:
         self.user_text = ""
         self.menu_index = 0
 
+        # Auth & Slot-Locking State
+        self.claimed_players = {}
+        self.my_uid = ""
+        self.claim_pending = False
+        self.claim_target_idx = None
+        self.claim_error = ""
+        self.last_claimed_poll = 0.0
+        self.resume_snapshot = None
+
         init_focus_tracker()
+        init_firebase_auth(self.class_id)
+
 
     def set_notification(self, message, duration=3.0):
         self.notification = message
         self.notification_timer = time.time() + duration
+
+    def _reset_run_state(self):
+        self.opened_doors = set()
+        self.solved_chests = set()
+        self.rescued_npcs = set()
+        self.sin_bin_offences = 0
+        self.sin_bin_end_time = 0.0
+        self.sin_bin_duration = 0
+        self.sin_bin_reason = ""
+        self.focus_guard_until = 0.0
+        self.focus_guard_item = None
+        self.victory_type = "jelly_snakes"
+        self.current_interactable = None
+        self.user_text = ""
 
     def _send_telemetry(self):
         send_telemetry(
@@ -99,6 +147,11 @@ class Game:
             self.world.player,
             self.state,
             victory_type=self.victory_type if self.state == "victory" else None,
+            opened_doors=sorted(self.opened_doors),
+            solved_chests=sorted(self.solved_chests),
+            rescued_npcs=sorted(self.rescued_npcs),
+            sin_bin_offences=self.sin_bin_offences,
+            sin_bin_until=int(self.sin_bin_end_time),
         )
 
     def _show_door_locked_popup(self, door_item):
@@ -118,13 +171,19 @@ class Game:
     def _try_interact_with_item(self, item):
         """
         Attempts to open a question prompt for an adjacent Door or Chest.
-        Returns ("locked" | "opened" | "none").
+        Returns ("locked" | "blocked" | "opened" | "none").
         """
         player = self.world.player
         if isinstance(item, Door) and not item.has_required_item(player.inventory):
             self._show_door_locked_popup(item)
             return "locked"
         if item.is_interactable():
+            if not is_browser_window_maximised():
+                msg = "Maximise your browser window (no split screen) to answer questions."
+                if self.notification != msg or time.time() >= self.notification_timer:
+                    self.sound.play("door_locked")
+                self.set_notification(msg, duration=3.0)
+                return "blocked"
             self.sound.play("prompt_open")
             reset_focus_latch()
             self.state = "question"
@@ -133,55 +192,154 @@ class Game:
             return "opened"
         return "none"
 
+    def _is_focus_guarded(self):
+        return self.state == "question" or (
+            self.state == "playing" and time.time() < self.focus_guard_until
+        )
+
+    def _regenerate_or_swap_question(self, item):
+        """
+        Scrambles an interactable's question numbers when a student escapes,
+        answers incorrectly, or loses focus. For static questions without a
+        procedural generator, swaps the interactable to another question of
+        similar point value from the active class pool.
+        """
+        if not item or not getattr(item, "question_data", None):
+            return
+
+        orig = item.question_data
+        qid = orig.get("id", "")
+        if qid in REGISTRY:
+            orig_text = orig.get("question")
+            new_q = parameterise_question(orig, force_regenerate=True)
+            for _ in range(2):
+                if new_q.get("question") != orig_text:
+                    break
+                new_q = parameterise_question(orig, force_regenerate=True)
+            item.question_data = new_q
+            return
+
+        # Non-parameterised static question: swap to a different question of similar difficulty
+        target_pts = orig.get("points", 100)
+        candidates = [q for q in self.questions if q.get("id") != qid]
+        if candidates:
+            same_tier = [q for q in candidates if q.get("points", 100) == target_pts]
+            pool = same_tier if same_tier else sorted(
+                candidates, key=lambda q: abs(q.get("points", 100) - target_pts)
+            )[:max(1, min(5, len(candidates)))]
+            replacement = random.choice(pool)
+            item.question_data = parameterise_question(dict(replacement), force_regenerate=False)
+        else:
+            item.question_data = parameterise_question(orig, force_regenerate=True)
+
     def _trigger_sin_bin(self, reason="Focus lost while viewing a question!"):
         tier_idx = min(self.sin_bin_offences, len(SIN_BIN_TIERS) - 1)
         penalty = SIN_BIN_TIERS[tier_idx]
         self.sin_bin_offences += 1
         self.sin_bin_duration = penalty
-        self.sin_bin_end_time = time.time() + penalty
+        self.sin_bin_end_time = int(time.time()) + int(penalty)
         self.sin_bin_reason = reason
 
-        if self.current_interactable and getattr(self.current_interactable, "question_data", None):
-            self.current_interactable.question_data = parameterise_question(
-                self.current_interactable.question_data,
-                force_regenerate=True,
-            )
+        target_item = self.current_interactable or self.focus_guard_item
+        self._regenerate_or_swap_question(target_item)
 
         self.sound.play("wrong_answer")
         self.user_text = ""
         self.current_interactable = None
+        self.focus_guard_until = 0.0
+        self.focus_guard_item = None
         self.state = "sin_bin"
+        self._send_telemetry()
+
+    def _start_game_for_slot(self, idx):
+        snap = self.resume_snapshot
+        self.resume_snapshot = None
+        self._reset_run_state()
+
+        self.player_id = idx
+        self.hero_name = self.all_student_names[idx]
+        self.npc_names = [
+            n for i, n in enumerate(self.all_student_names) if i != idx
+        ]
+        random.shuffle(self.npc_names)
+
+        saved_escaped = False
+        saved_victory_type = "jelly_snakes"
+        if snap:
+            self.opened_doors = _extract_str_set(snap, "opened_doors")
+            self.solved_chests = _extract_str_set(snap, "solved_chests")
+            self.rescued_npcs = _extract_str_set(snap, "rescued_npcs")
+            self.sin_bin_offences = int(snap.get("sin_bin_offences", 0) or 0)
+            self.sin_bin_end_time = float(snap.get("sin_bin_until", 0) or 0)
+            saved_escaped = bool(snap.get("escaped", False))
+            saved_victory_type = snap.get("victory_type") or "jelly_snakes"
+
+        audit_warning = self.world.load(
+            self.hero_name,
+            self.npc_names,
+            self.questions,
+            opened_doors=self.opened_doors,
+            solved_chests=self.solved_chests,
+            rescued_npcs=self.rescued_npcs,
+        )
+        if audit_warning:
+            self.set_notification(audit_warning, duration=4.0)
+
+        if snap and self.world.player:
+            self.world.player.score = int(snap.get("score", 0) or 0)
+            inv = snap.get("inventory", [])
+            if isinstance(inv, list):
+                self.world.player.inventory = [str(x) for x in inv if x is not None]
+
+        if saved_escaped:
+            self.victory_type = saved_victory_type
+            self.state = "victory"
+        elif self.sin_bin_end_time > time.time():
+            self.sin_bin_reason = "Active sin-bin lockout resumed after reload."
+            self.state = "sin_bin"
+        else:
+            self.state = "playing"
+
         self._send_telemetry()
 
     def _handle_name_selection_key(self, key):
         rows_step = self.ui.get_menu_rows_per_col(self.all_student_names)
         count = len(self.all_student_names)
-        if key == pygame.K_UP:
+        if key in (pygame.K_UP, pygame.K_w):
             self.sound.play("key_type")
             self.menu_index = (self.menu_index - 1) % count
-        elif key == pygame.K_DOWN:
+        elif key in (pygame.K_DOWN, pygame.K_s):
             self.sound.play("key_type")
             self.menu_index = (self.menu_index + 1) % count
-        elif key == pygame.K_LEFT:
+        elif key in (pygame.K_LEFT, pygame.K_a):
             self.sound.play("key_type")
             self.menu_index = (self.menu_index - rows_step) % count
-        elif key == pygame.K_RIGHT:
+        elif key in (pygame.K_RIGHT, pygame.K_d):
             self.sound.play("key_type")
             self.menu_index = (self.menu_index + rows_step) % count
         elif key in (pygame.K_RETURN, pygame.K_SPACE):
-            self.sound.play("prompt_open")
-            self.player_id = self.menu_index
-            self.hero_name = self.all_student_names[self.menu_index]
-            self.npc_names = [
-                n for i, n in enumerate(self.all_student_names) if i != self.menu_index
-            ]
-            random.shuffle(self.npc_names)
+            if self.claim_pending:
+                return
+            if sys.platform != "emscripten":
+                self.sound.play("prompt_open")
+                self._start_game_for_slot(self.menu_index)
+                return
 
-            audit_warning = self.world.load(self.hero_name, self.npc_names, self.questions)
-            if audit_warning:
-                self.set_notification(audit_warning, duration=4.0)
-            self.state = "playing"
-            self._send_telemetry()
+            self.my_uid, self.claimed_players = get_claimed_state(trigger_poll=False)
+            claimed_info = self.claimed_players.get(self.menu_index)
+            is_mine = bool(claimed_info and self.my_uid and claimed_info.get("owner_uid") == self.my_uid)
+
+            if claimed_info and not is_mine:
+                self.sound.play("door_locked")
+                self.claim_error = "That student is already logged in! Ask your teacher if this is a mistake."
+            else:
+                self.sound.play("prompt_open")
+                self.claim_error = ""
+                self.claim_pending = True
+                self.claim_target_idx = self.menu_index
+                self.resume_snapshot = claimed_info if is_mine else None
+                start_slot_claim(self.menu_index, is_resume=is_mine)
+
 
     def _handle_playing_key(self, key):
         if key == pygame.K_m:
@@ -210,6 +368,11 @@ class Game:
             door_char = item.door_char
             req_item = item.required_item
             self.world.open_door(item, curr_level)
+            door_key = getattr(
+                item, "checkpoint_key",
+                f"{curr_level.level_id}:{item.rect.x // TILE_SIZE}:{item.rect.y // TILE_SIZE}",
+            )
+            self.opened_doors.add(door_key)
 
             if req_item:
                 if req_item in player.inventory:
@@ -241,6 +404,11 @@ class Game:
             treasure_name = item.name
             player.inventory.append(treasure_name)
             item.kill()
+            chest_key = getattr(
+                item, "checkpoint_key",
+                f"{curr_level.level_id}:{item.rect.x // TILE_SIZE}:{item.rect.y // TILE_SIZE}",
+            )
+            self.solved_chests.add(chest_key)
             self.sound.play("chest_open")
             self.set_notification(
                 f"Solved chest! {treasure_name} added to inventory! (+{pts} pts)", 3.5
@@ -249,6 +417,8 @@ class Game:
             self.world.reset_npc_replan_cooldowns()
 
         self.current_interactable = None
+        self.focus_guard_until = 0.0
+        self.focus_guard_item = None
         self._send_telemetry()
 
     def _handle_question_key(self, event):
@@ -257,8 +427,12 @@ class Game:
             if check_answer(self.user_text, q_data.get("accepted_answers", [])) or auto_open_for_testing:
                 self._resolve_correct_answer(q_data)
             else:
+                item = self.current_interactable
                 self.sound.play("wrong_answer")
-                penalty = self.current_interactable.apply_wrong_answer_penalty()
+                penalty = item.apply_wrong_answer_penalty()
+                self._regenerate_or_swap_question(item)
+                self.focus_guard_until = time.time() + 10.0
+                self.focus_guard_item = item
                 self.set_notification(f"Incorrect answer! Lockout for {penalty} seconds.", 2.5)
                 self.state = "playing"
                 self.current_interactable = None
@@ -266,8 +440,12 @@ class Game:
             self.sound.play("key_type")
             self.user_text = self.user_text[:-1]
         elif event.key == pygame.K_ESCAPE:
+            item = self.current_interactable
             self.sound.play("cancel")
-            self.current_interactable.apply_cooldown(1.2)
+            item.apply_cooldown(1.2)
+            self._regenerate_or_swap_question(item)
+            self.focus_guard_until = time.time() + 10.0
+            self.focus_guard_item = item
             self.state = "playing"
             self.current_interactable = None
         elif event.unicode and event.unicode.isprintable():
@@ -275,12 +453,17 @@ class Game:
             self.user_text += event.unicode
 
     def _check_focus_and_sin_bin(self):
-        if self.state == "question":
+        if self._is_focus_guarded():
+            reason_suffix = (
+                "immediately after closing a question!"
+                if self.state != "question"
+                else "during an active question!"
+            )
             if sys.platform == "emscripten":
                 if check_browser_focus_lost():
-                    self._trigger_sin_bin("Browser tab switched or window lost focus!")
+                    self._trigger_sin_bin(f"Browser tab switched or window lost focus {reason_suffix}")
             elif not pygame.key.get_focused():
-                self._trigger_sin_bin("Game window lost focus during an active question!")
+                self._trigger_sin_bin(f"Game window lost focus {reason_suffix}")
 
         if self.state == "sin_bin" and time.time() >= self.sin_bin_end_time:
             self.state = "playing"
@@ -289,13 +472,42 @@ class Game:
             )
             self._send_telemetry()
 
+    def _update_slot_session(self, now):
+        if self.state == "name_selection" and sys.platform == "emscripten":
+            if now - self.last_claimed_poll >= 2.0:
+                self.last_claimed_poll = now
+                self.my_uid, self.claimed_players = get_claimed_state(trigger_poll=True)
+            if self.claim_pending:
+                res = pop_claim_result()
+                if res == "OK":
+                    self.claim_pending = False
+                    self.claim_error = ""
+                    self._start_game_for_slot(self.claim_target_idx)
+                elif res == "DENIED":
+                    self.claim_pending = False
+                    self.resume_snapshot = None
+                    self.sound.play("door_locked")
+                    self.claim_error = "Slot already taken (or you already claimed another name). Ask your teacher to reset."
+                    self.my_uid, self.claimed_players = get_claimed_state(trigger_poll=True)
+                elif res == "ERROR":
+                    self.claim_pending = False
+                    self.resume_snapshot = None
+                    self.sound.play("door_locked")
+                    self.claim_error = "Network error verifying slot. Please try again."
+        elif self.state in ("playing", "question", "sin_bin", "victory") and pop_kicked_flag():
+            self._reset_run_state()
+            self.state = "name_selection"
+            self.claim_error = "Your slot was reset by your teacher. Please select your name again."
+            self.my_uid, self.claimed_players = get_claimed_state(trigger_poll=True)
+
     def _update_npcs(self):
         player = self.world.player
         if not (self.state in ("playing", "sin_bin") and self.world.current_level and player):
             return
         score_changed = False
         for npc in self.world.npcs:
-            if npc.update_npc_multilevel(self.world):
+            if npc.update_npc_multilevel(self.world) and npc.name not in self.rescued_npcs:
+                self.rescued_npcs.add(npc.name)
                 player.score += 100
                 self.set_notification(f"{npc.name} reached the school gate! (+100 pts)", 3.0)
                 score_changed = True
@@ -330,7 +542,7 @@ class Game:
                 outcome = self._try_interact_with_item(item)
                 if outcome == "locked":
                     touching_locked_door = True
-                elif outcome == "opened":
+                elif outcome in ("opened", "blocked"):
                     break
 
         if not touching_locked_door:
@@ -345,7 +557,11 @@ class Game:
 
         if self.state == "name_selection":
             self.ui.draw_name_selection(
-                self.screen, self.class_config, self.all_student_names, self.menu_index
+                self.screen, self.class_config, self.all_student_names, self.menu_index,
+                claimed_players=self.claimed_players,
+                my_uid=self.my_uid,
+                claim_pending=self.claim_pending,
+                claim_error=self.claim_error,
             )
         elif self.world.current_level:
             self.world.draw(self.screen, self.camera_offset)
@@ -373,19 +589,20 @@ class Game:
 
         while running:
             now = time.time()
-            if self.state == "question" and now - last_frame_time > 1.5:
+            if self._is_focus_guarded() and now - last_frame_time > 1.5:
                 self._trigger_sin_bin("Game loop paused or tab backgrounded!")
             last_frame_time = now
 
             keys = pygame.key.get_pressed()
             self._check_focus_and_sin_bin()
+            self._update_slot_session(now)
 
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     running = False
                     continue
 
-                if self.state == "question":
+                if self._is_focus_guarded():
                     if (focus_lost_event and event.type == focus_lost_event) or (
                         event.type == pygame.ACTIVEEVENT
                         and getattr(event, "gain", 1) == 0

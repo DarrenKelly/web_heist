@@ -363,13 +363,18 @@ class World:
                     queue.append((neighbor, dist + 1))
         return 999
 
-    def load(self, hero_name, npc_names, questions):
+    def load(self, hero_name, npc_names, questions,
+        opened_doors=None, solved_chests=None, rescued_npcs=None
+        ):
         """
         Builds all Level instances from LEVEL_MAP_*.txt, connects stairways,
         spawns the hero and NPCs, and allocates tiered questions.
         Returns an optional audit warning message if the question bank is smaller
         than the number of map triggers.
         """
+        opened_doors_set = set(opened_doors or ())
+        solved_chests_set = set(solved_chests or ())
+        rescued_npcs_set = set(rescued_npcs or ())
         try:
             load_chest_sheet()
         except Exception as e:
@@ -485,20 +490,25 @@ class World:
                         elif tile == '!':
                             candidate_npc_spawns.append((lvl_id, x, y))
                         elif tile.isdigit() or tile in OBJECT_DEFINITIONS:
-                            chest = Chest(x, y, tile, None)
-                            lvl.interactables.add(chest)
-                            chest_list.append(chest)
+                            chest_key = f"{lvl_id}:{c_idx}:{r_idx}"
+                            if chest_key not in solved_chests_set:
+                                chest = Chest(x, y, tile, None)
+                                chest.checkpoint_key = chest_key
+                                lvl.interactables.add(chest)
+                                chest_list.append(chest)
                         elif tile.isalpha() and tile.isupper():
-                            req_item, req_chest_id = get_door_requirement(tile, self.chest_to_doors_map)
-                            door = Door(x, y, tile, None, req_item, req_chest_id)
-                            lvl.interactables.add(door)
-                            if tile in ('Z', 'X'):
-                                door_z_list.append(door)
-                            elif req_item is not None:
-                                key_door_list.append(door)
-                            else:
-                                unkeyed_door_list.append(door)
-
+                            door_key = f"{lvl_id}:{c_idx}:{r_idx}"
+                            if door_key not in opened_doors_set:
+                                req_item, req_chest_id = get_door_requirement(tile, self.chest_to_doors_map)
+                                door = Door(x, y, tile, None, req_item, req_chest_id)
+                                door.checkpoint_key = door_key
+                                lvl.interactables.add(door)
+                                if tile in ('Z', 'X'):
+                                    door_z_list.append(door)
+                                elif req_item is not None:
+                                    key_door_list.append(door)
+                                else:
+                                    unkeyed_door_list.append(door)
             lvl.max_cols = max_cols
             lvl.num_rows = num_rows
             lvl.init_static_cache()
@@ -509,14 +519,16 @@ class World:
         )
 
         random.shuffle(candidate_npc_spawns)
-        shuffled_npcs = list(npc_names)
-        random.shuffle(shuffled_npcs)
-        spawned_count = min(len(shuffled_npcs), len(candidate_npc_spawns))
+        remaining_npcs = [n for n in npc_names if n not in rescued_npcs_set]
+        random.shuffle(remaining_npcs)
+        max_npc_slots = max(0, len(candidate_npc_spawns) - len(rescued_npcs_set))
+        spawned_count = min(len(remaining_npcs), max_npc_slots)
         print(
             f"[AUDIT] Candidate '!' Spawns: {len(candidate_npc_spawns)} | "
-            f"NPC Students to Spawn: {len(shuffled_npcs)} | Spawned: {spawned_count}"
+            f"Rescued: {len(rescued_npcs_set)} | Remaining NPCs: {len(remaining_npcs)} | "
+            f"Spawned: {spawned_count}"
         )
-        for s_name, (spawn_lvl_id, sx, sy) in zip(shuffled_npcs, candidate_npc_spawns):
+        for s_name, (spawn_lvl_id, sx, sy) in zip(remaining_npcs[:spawned_count], candidate_npc_spawns):
             npc = NPCStudent(
                 sx, sy, s_name,
                 player_spawn_tile=(player_start_col, player_start_row),

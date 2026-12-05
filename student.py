@@ -75,10 +75,10 @@ class Student(pygame.sprite.Sprite):
     def update(self, keys, solid_objects):
         move_x = 0
         move_y = 0
-        if keys[pygame.K_LEFT]:  move_x -= 1
-        if keys[pygame.K_RIGHT]: move_x += 1
-        if keys[pygame.K_UP]:    move_y -= 1
-        if keys[pygame.K_DOWN]:  move_y += 1
+        if keys[pygame.K_LEFT] or keys[pygame.K_a]:  move_x -= 1
+        if keys[pygame.K_RIGHT] or keys[pygame.K_d]: move_x += 1
+        if keys[pygame.K_UP] or keys[pygame.K_w]:    move_y -= 1
+        if keys[pygame.K_DOWN] or keys[pygame.K_s]:  move_y += 1
         self.move_and_animate(move_x, move_y, solid_objects)
 
     def move_and_animate(self, move_x, move_y, solid_objects):

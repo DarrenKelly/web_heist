@@ -1,10 +1,30 @@
-"""
-Global Configuration and Constants for Maths Heist
-"""
 import os
+import re
 import sys
 import json
 import platform
+
+
+def _load_firebase_api_key():
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    for path in (os.path.join(base_dir, "firebase_config.js"), "firebase_config.js"):
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    match = re.search(
+                        r'FIREBASE_WEB_API_KEY\s*=\s*["\']([^"\']+)["\']',
+                        f.read(),
+                    )
+                    if match:
+                        return match.group(1)
+            except OSError:
+                pass
+    try:
+        from firebase_secrets import FIREBASE_WEB_API_KEY
+        return FIREBASE_WEB_API_KEY
+    except ImportError:
+        return ""
+
 
 def log_diag(level, message):
     """
@@ -31,6 +51,7 @@ FPS = 60
 TILE_SIZE = 64
 
 FIREBASE_URL = "https://maths-heist-telemetry-default-rtdb.asia-southeast1.firebasedatabase.app"
+FIREBASE_WEB_API_KEY = _load_firebase_api_key()
 
 # Wrong answer lockouts on individual doors/chests (in seconds)
 LOCKOUT_TIERS = [5, 10, 30, 60]

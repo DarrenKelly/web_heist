@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$CdnUrl      = "https://storage.googleapis.com/maths-heist/cdn/"
+$CdnUrl      = "https://storage.googleapis.com/maths-heist/cdn/0.9.3/"
 $Bucket      = "gs://maths-heist"
 $projectName = (Get-Item -Path ".").Name
 $stageRoot   = "build\stage"
@@ -28,8 +28,9 @@ Write-Host "`nStaging project files into $stageDir..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 
 robocopy "." "$stageDir" /E /NFL /NDL /NJH /NJS /NC /NS `
-    /XD build .git .venv venv __pycache__ cdn .vscode .idea `
-    /XF *.tar.gz *.apk *.ps1 .gitignore | Out-Null
+    /XD build .git .venv venv __pycache__ cdn .vscode .idea art_src `
+    /XF *.tar.gz *.apk *.ps1 .gitignore *.xcf *.psd *.blend *.kra *.zip *.log *.bak | Out-Null
+
 
 if ($LASTEXITCODE -ge 8) {
     throw "Robocopy failed while staging files (exit code $LASTEXITCODE)."
@@ -115,10 +116,11 @@ $directories = @("img", "data")
 foreach ($dir in $directories) {
     if (Test-Path $dir) {
         $destPath = "$targetDir\$dir"
-        if (-not (Test-Path -Path $destPath)) {
-            New-Item -ItemType Directory -Path $destPath | Out-Null
+        robocopy "$dir" "$destPath" /E /NFL /NDL /NJH /NJS /NC /NS `
+            /XF *.xcf *.psd *.blend *.kra *.zip *.bak | Out-Null
+        if ($LASTEXITCODE -ge 8) {
+            throw "Robocopy failed syncing $dir (exit code $LASTEXITCODE)."
         }
-        Copy-Item -Path "$dir\*" -Destination $destPath -Recurse -Force
         Write-Host " [+] Copied $dir\ and its contents" -ForegroundColor Green
     } else {
         Write-Host " [!] Warning: $dir\ directory not found." -ForegroundColor Yellow
