@@ -416,8 +416,8 @@
 
     <script>
         const FIREBASE_URL = "https://maths-heist-telemetry-default-rtdb.asia-southeast1.firebasedatabase.app";
-        const FIREBASE_WEB_API_KEY = window.FIREBASE_WEB_API_KEY || "";
-        const TEACHER_EMAIL = "staff@maths-heist.local"; // Must match the Email/Password user in Firebase Auth
+        const API_KEY = window.FIREBASE_WEB_API_KEY || "";
+        const TEACHER_EMAIL = "staff@maths-heist.local";
 
         const urlParams = new URLSearchParams(window.location.search);
         const classId = (urlParams.get('class') || '7MAT2').trim().toUpperCase();
@@ -467,7 +467,7 @@
             }
             const col = spec.idx % 3;
             const row = Math.floor(spec.idx / 3);
-            return `<span class="key-sprite" style="background-position: ${col * 50}\%${row * 50}%;"></span>`;
+            return `<span class="key-sprite" style="background-position: ${col * 50}% ${row * 50}%;"></span>`;
         }
 
         let studentRoster = [];
@@ -481,13 +481,74 @@
                 let entry = null;
 
                 try {
-                    const directResp = await fetch(`data/classes/${classIdLower}.json`, { cache: "no-store" }); if (directResp.ok) { entry = await directResp.json(); }
-                } catch (e) { } if (!entry) { const cfgResp = await fetch('classes.json', { cache: "no-store" }); if (cfgResp.ok) { const classesCfg = await cfgResp.json(); entry = classesCfg[classIdUpper] \vert{ } \vert{ } classesCfg[classIdLower] \vert{ } \vert{ } classesCfg[classId] \vert{ } \vert{ } classesCfg["DEFAULT"]; if (entry && entry.config_file) { try { const subResp = await fetch(entry.config_file, { cache: "no-store" }); if (subResp.ok) { const subData = await subResp.json(); entry = { ...subData, ...entry }; } } catch (e) { } } } } if (entry) {
-                    if (entry.class_name) { document.getElementById("classSubtitle").textContent = `${entry.class_name} (${entry.teacher \vert{ } \vert{ } 'Teacher' })`; } const rosterPath = entry.students_file \vert{}\vert{} entry.roster; if (rosterPath) { rosterCandidates.push(rosterPath); rosterCandidates.push(rosterPath.toLowerCase()); } } else { document.getElementById("classSubtitle").textContent = `Class: ${ classId } `;
+                    const directResp = await fetch(`data/classes/${classIdLower}.json`, { cache: "no-store" });
+                    if (directResp.ok) {
+                        entry = await directResp.json();
+                    }
+                } catch (e) { }
+
+                if (!entry) {
+                    const cfgResp = await fetch('classes.json', { cache: "no-store" });
+                    if (cfgResp.ok) {
+                        const classesCfg = await cfgResp.json();
+                        entry = classesCfg[classIdUpper] || classesCfg[classIdLower] || classesCfg[classId] || classesCfg["DEFAULT"];
+                        if (entry && entry.config_file) {
+                            try {
+                                const subResp = await fetch(entry.config_file, { cache: "no-store" });
+                                if (subResp.ok) {
+                                    const subData = await subResp.json();
+                                    entry = { ...subData, ...entry };
+                                }
+                            } catch (e) { }
+                        }
+                    }
+                }
+
+                if (entry) {
+                    if (entry.class_name) {
+                        document.getElementById("classSubtitle").textContent = `${entry.class_name} (${entry.teacher || 'Teacher'})`;
+                    }
+                    const rosterPath = entry.students_file || entry.roster;
+                    if (rosterPath) {
+                        rosterCandidates.push(rosterPath);
+                        rosterCandidates.push(rosterPath.toLowerCase());
+                    }
+                } else {
+                    document.getElementById("classSubtitle").textContent = `Class: ${classId}`;
                 }
             } catch (e) {
-                document.getElementById("classSubtitle").textContent = `Class: ${ classId } `; }  rosterCandidates.push(`data / rosters / ${ classIdLower } _students.json`);
-            rosterCandidates.push(`data / rosters / ${ classId } _students.json`); rosterCandidates.push(`data / rosters / students.json`); rosterCandidates.push(`students.json`);  rosterCandidates = [...new Set(rosterCandidates)];  for (const candidate of rosterCandidates) { try { const resp = await fetch(candidate); if (resp.ok) { const data = await resp.json(); studentRoster = Array.isArray(data) ? data : (data.students \vert{}\vert{} []); return; } } catch (e) { } } }  function getStudentName(id) { const idx = Number(id); if (!Number.isNaN(idx) && idx >= 0 && idx < studentRoster.length) { const studentEntry = studentRoster[idx]; const nameStr = (typeof studentEntry === 'object' && studentEntry !== null) ? (studentEntry.name \vert{}\vert{} studentEntry.student_name \vert{}\vert{} studentEntry.fullName \vert{}\vert{} JSON.stringify(studentEntry)) : studentEntry; return `${ nameStr } (#${ idx + 1 })`; } return `Student #${ idx + 1 } `;
+                document.getElementById("classSubtitle").textContent = `Class: ${classId}`;
+            }
+
+            rosterCandidates.push(`data/rosters/${classIdLower}_students.json`);
+            rosterCandidates.push(`data/rosters/${classId}_students.json`);
+            rosterCandidates.push(`data/rosters/students.json`);
+            rosterCandidates.push(`students.json`);
+
+            rosterCandidates = [...new Set(rosterCandidates)];
+
+            for (const candidate of rosterCandidates) {
+                try {
+                    const resp = await fetch(candidate);
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        studentRoster = Array.isArray(data) ? data : (data.students || []);
+                        return;
+                    }
+                } catch (e) { }
+            }
+        }
+
+        function getStudentName(id) {
+            const idx = Number(id);
+            if (!Number.isNaN(idx) && idx >= 0 && idx < studentRoster.length) {
+                const studentEntry = studentRoster[idx];
+                const nameStr = (typeof studentEntry === 'object' && studentEntry !== null)
+                    ? (studentEntry.name || studentEntry.student_name || studentEntry.fullName || JSON.stringify(studentEntry))
+                    : studentEntry;
+                return `${nameStr} (#${idx + 1})`;
+            }
+            return `Student #${idx + 1}`;
         }
 
         // --- Teacher Authentication (Masked Modal) ---
@@ -525,7 +586,7 @@
             if (!password) return;
 
             authError.textContent = "";
-            if (!FIREBASE_WEB_API_KEY) {
+            if (!API_KEY) {
                 authError.textContent = "Missing firebase_config.js (API key not loaded).";
                 return;
             }
@@ -533,66 +594,114 @@
 
             try {
                 const r = await fetch(
-                    `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: TEACHER_EMAIL, password, returnSecureToken: true }) } ); if (!r.ok) { authError.textContent = "Incorrect teacher passcode."; authSubmitBtn.disabled = false; teacherPassInput.select(); return; } const data = await r.json(); sessionStorage.setItem("heist_teacher_token", data.idToken); sessionStorage.setItem("heist_teacher_exp", String(Date.now() + (Number(data.expiresIn) \vert{}\vert{} 3600) * 1000)); closeAuthModal(data.idToken); } catch (err) { authError.textContent = "Network error signing in."; authSubmitBtn.disabled = false; } });  function getTeacherToken(forcePrompt = false, promptMessage = null, submitLabel = "Unlock") { if (!forcePrompt) { const cached = sessionStorage.getItem("heist_teacher_token"); const exp = Number(sessionStorage.getItem("heist_teacher_exp") \vert{}\vert{} 0); if (cached && Date.now() < exp - 60000) { return Promise.resolve(cached); } } authPromptText.textContent = promptMessage \vert{}\vert{} "Enter the staff passcode to reset scoreboard locks."; authSubmitBtn.textContent = submitLabel; authError.textContent = ""; teacherPassInput.value = ""; authModal.classList.add("open"); setTimeout(() => teacherPassInput.focus(), 20); return new Promise((resolve) => { authResolver = resolve; }); }  async function fetchScoreboard() { if (!FIREBASE_URL \vert{}\vert{} FIREBASE_URL.includes("YOUR-FIREBASE-PROJECT-ID")) { return; } try { const endpoint = `${FIREBASE_URL.replace(/\/$/, "")}/classes/${encodeURIComponent(classId)}/players.json`;
-                    const resp = await fetch(endpoint, { cache: "no-store" });
-                    if (!resp.ok) return;
-                    const data = await resp.json();
-                    renderLeaderboard(data);
-                } catch (err) {
-                    console.warn("Scoreboard poll error:", err);
+                    `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(API_KEY)}`,
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ email: TEACHER_EMAIL, password, returnSecureToken: true })
+                    }
+                );
+                if (!r.ok) {
+                    authError.textContent = "Incorrect teacher passcode.";
+                    authSubmitBtn.disabled = false;
+                    teacherPassInput.select();
+                    return;
+                }
+                const data = await r.json();
+                sessionStorage.setItem("heist_teacher_token", data.idToken);
+                sessionStorage.setItem("heist_teacher_exp", String(Date.now() + (Number(data.expiresIn) || 3600) * 1000));
+                closeAuthModal(data.idToken);
+            } catch (err) {
+                authError.textContent = "Network error signing in.";
+                authSubmitBtn.disabled = false;
+            }
+        });
+
+        function getTeacherToken(forcePrompt = false, promptMessage = null, submitLabel = "Unlock") {
+            if (!forcePrompt) {
+                const cached = sessionStorage.getItem("heist_teacher_token");
+                const exp = Number(sessionStorage.getItem("heist_teacher_exp") || 0);
+                if (cached && Date.now() < exp - 60000) {
+                    return Promise.resolve(cached);
                 }
             }
+            authPromptText.textContent = promptMessage || "Enter the staff passcode to reset scoreboard locks.";
+            authSubmitBtn.textContent = submitLabel;
+            authError.textContent = "";
+            teacherPassInput.value = "";
+            authModal.classList.add("open");
+            setTimeout(() => teacherPassInput.focus(), 20);
+            return new Promise((resolve) => {
+                authResolver = resolve;
+            });
+        }
+
+        async function fetchScoreboard() {
+            if (!FIREBASE_URL) {
+                return;
+            }
+            try {
+                const endpoint = `${FIREBASE_URL.replace(/\/$/, "")}/classes/${encodeURIComponent(classId)}/players.json`;
+                const resp = await fetch(endpoint, { cache: "no-store" });
+                if (!resp.ok) return;
+                const data = await resp.json();
+                renderLeaderboard(data);
+            } catch (err) {
+                console.warn("Scoreboard poll error:", err);
+            }
+        }
 
         function renderLeaderboard(data) {
-                const container = document.getElementById("leaderboard");
-                if (!data) {
-                    container.innerHTML = `<div class="empty-state">Waiting for students in ${escapeHtml(classId)} to join the heist...</div>`;
-                    document.getElementById("activeCount").textContent = "0 Active Agents";
-                    return;
-                }
+            const container = document.getElementById("leaderboard");
+            if (!data) {
+                container.innerHTML = `<div class="empty-state">Waiting for students in ${escapeHtml(classId)} to join the heist...</div>`;
+                document.getElementById("activeCount").textContent = "0 Active Agents";
+                return;
+            }
 
-                const players = Object.values(data)
-                    .filter(p => p && typeof p.id !== "undefined")
-                    .sort((a, b) => (b.score || 0) - (a.score || 0));
+            const players = Object.values(data)
+                .filter(p => p && typeof p.id !== "undefined")
+                .sort((a, b) => (b.score || 0) - (a.score || 0));
 
-                document.getElementById("activeCount").textContent =
-                    `${players.length} Active Agent${players.length === 1 ? "" : "s"}`;
+            document.getElementById("activeCount").textContent =
+                `${players.length} Active Agent${players.length === 1 ? "" : "s"}`;
 
-                if (players.length === 0) {
-                    container.innerHTML = `<div class="empty-state">Waiting for students in ${escapeHtml(classId)} to join the heist...</div>`;
-                    return;
-                }
+            if (players.length === 0) {
+                container.innerHTML = `<div class="empty-state">Waiting for students in ${escapeHtml(classId)} to join the heist...</div>`;
+                return;
+            }
 
-                container.innerHTML = players.map((p, index) => {
-                    const rank = index + 1;
-                    const cardClasses = ["player-card"];
-                    if (rank === 1 && (p.score || 0) > 0) cardClasses.push("rank-1");
-                    if (p.sin_binned) cardClasses.push("sin-binned");
-                    if (p.escaped) cardClasses.push("escaped");
+            container.innerHTML = players.map((p, index) => {
+                const rank = index + 1;
+                const cardClasses = ["player-card"];
+                if (rank === 1 && (p.score || 0) > 0) cardClasses.push("rank-1");
+                if (p.sin_binned) cardClasses.push("sin-binned");
+                if (p.escaped) cardClasses.push("escaped");
 
-                    let statusBadge = "";
-                    if (p.sin_binned) {
-                        statusBadge = `<span class="status-tag tag-sinbin">Sin-Binned</span>`;
-                    } else if (p.escaped) {
-                        if (p.victory_type === "override_exit") {
-                            statusBadge = `<span class="status-tag tag-escaped-override">Escaped without Jelly Snakes!</span>`;
-                        } else {
-                            statusBadge = `<span class="status-tag tag-escaped">Escaped with Jelly Snakes!</span>`;
-                        }
+                let statusBadge = "";
+                if (p.sin_binned) {
+                    statusBadge = `<span class="status-tag tag-sinbin">Sin-Binned</span>`;
+                } else if (p.escaped) {
+                    if (p.victory_type === "override_exit") {
+                        statusBadge = `<span class="status-tag tag-escaped-override">Escaped without Jelly Snakes!</span>`;
+                    } else {
+                        statusBadge = `<span class="status-tag tag-escaped">Escaped with Jelly Snakes!</span>`;
                     }
+                }
 
-                    const studentName = getStudentName(p.id);
-                    const invItems = Array.isArray(p.inventory) ? p.inventory : [];
-                    const invHtml = invItems.length > 0
-                        ? invItems.map(item => `<span class="inv-chip">${renderItemIcon(item)}<span>${escapeHtml(item)}</span></span>`).join("")
-                        : `<span style="color: var(--text-muted); font-size: 0.9rem; font-style: italic;">No items held</span>`;
+                const studentName = getStudentName(p.id);
+                const invItems = Array.isArray(p.inventory) ? p.inventory : [];
+                const invHtml = invItems.length > 0
+                    ? invItems.map(item => `<span class="inv-chip">${renderItemIcon(item)}<span>${escapeHtml(item)}</span></span>`).join("")
+                    : `<span style="color: var(--text-muted); font-size: 0.9rem; font-style: italic;">No items held</span>`;
 
-                    return `
+                return `
                 <div class="${cardClasses.join(" ")}">
                     <div class="card-header">
                         <div class="student-name">
                             <span class="rank-badge">#${rank}</span>
-                            <span>${escapeHtml(studentName)}</span>${statusBadge}
+                            <span>${escapeHtml(studentName)}</span>
+                            ${statusBadge}
                         </div>
                         <div class="score-badge">${p.score || 0} pts</div>
                     </div>
@@ -609,17 +718,85 @@
                     </div>
                 </div>
             `;
-                }).join("");
+            }).join("");
+        }
+
+        document.getElementById("leaderboard").addEventListener("click", (e) => {
+            const btn = e.target.closest(".card-reset-btn");
+            if (!btn) return;
+            resetSingleStudent(btn.dataset.playerId, btn.dataset.ownerUid, btn.dataset.studentName);
+        });
+
+        async function resetClassScores() {
+            if (!confirm(`Reset ALL live scores and name locks for class ${classId}?`)) return;
+            const token = await getTeacherToken(
+                true,
+                `Enter the staff passcode to reset ALL scores and name locks for ${classId}.`,
+                "Reset All Scores"
+            );
+            if (!token) return;
+
+            try {
+                const endpoint = `${FIREBASE_URL.replace(/\/$/, "")}/classes/${encodeURIComponent(classId)}.json?auth=${encodeURIComponent(token)}`;
+                const resp = await fetch(endpoint, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ players: null, claimed_by: null })
+                });
+                if (resp.status === 401 || resp.status === 403) {
+                    sessionStorage.removeItem("heist_teacher_token");
+                    alert("Authorisation expired or denied. Please try again.");
+                    return;
+                }
+                if (!resp.ok) {
+                    alert("Reset failed with status " + resp.status);
+                    return;
+                }
+                renderLeaderboard(null);
+            } catch (err) {
+                alert("Failed to reset class scores: " + err);
+            }
+        }
+
+        async function resetSingleStudent(playerId, ownerUid, displayName) {
+            if (!confirm(`Reset ${displayName} so they (or the right student) can log in again?`)) return;
+            const token = await getTeacherToken();
+            if (!token) return;
+
+            const patchBody = {};
+            patchBody[`players/${playerId}`] = null;
+            if (ownerUid) {
+                patchBody[`claimed_by/${ownerUid}`] = null;
             }
 
-            document.getElementById("leaderboard").addEventListener("click", (e) => {
-                const btn = e.target.closest(".card-reset-btn");
-                if (!btn) return;
-                resetSingleStudent(btn.dataset.playerId, btn.dataset.ownerUid, btn.dataset.studentName);
-            });
+            try {
+                const endpoint = `${FIREBASE_URL.replace(/\/$/, "")}/classes/${encodeURIComponent(classId)}.json?auth=${encodeURIComponent(token)}`;
+                const resp = await fetch(endpoint, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(patchBody)
+                });
+                if (resp.status === 401 || resp.status === 403) {
+                    sessionStorage.removeItem("heist_teacher_token");
+                    alert("Authorisation expired or denied. Please try again.");
+                    return;
+                }
+                if (!resp.ok) {
+                    alert("Student reset failed with status " + resp.status);
+                    return;
+                }
+                fetchScoreboard();
+            } catch (err) {
+                alert("Failed to reset student: " + err);
+            }
+        }
 
-            async function resetClassScores() {
-                if (!confirm(`Reset ALL live scores and name locks for class ${classId}?`)) return;
-                const token = await getTeacherToken(
-                    true,
-                    `Enter the staff passcode to reset ALL scores and name locks for ${classId}.`, "Reset All Scores"); if (!token) return; try { const endpoint = `${FIREBASE_URL.
+        (async function init() {
+            await loadClassRoster();
+            await fetchScoreboard();
+            setInterval(fetchScoreboard, 2500);
+        })();
+    </script>
+</body>
+
+</html>
