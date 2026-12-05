@@ -217,9 +217,154 @@ def gen_data_425(q):
     q["worked_solution"] = f"Total = (12 × {m1}) + (8 × {m2}) = {12 * m1 + 8 * m2}. Mean = {12 * m1 + 8 * m2} ÷ 20 = {comb}."
 
 
+def gen_data_100(q):
+    prompt, kind, reason = random.choice([
+        (
+            "A stopwatch is used to record the exact time (in seconds)\n"
+            "it takes students to run 100 metres.",
+            "continuous",
+            "Time is measured on a continuous scale rather than counted in whole numbers, so it is continuous numerical data.",
+        ),
+        (
+            "A teacher measures the exact height (in cm)\n"
+            "of every student in a Year 7 class.",
+            "continuous",
+            "Height is measured on a continuous scale and can take any value in a range, so it is continuous numerical data.",
+        ),
+        (
+            "A digital scale records the mass (in kg)\n"
+            "of students' school backpacks.",
+            "continuous",
+            "Mass is measured rather than counted in whole units, so it is continuous numerical data.",
+        ),
+        (
+            "A rain gauge measures the daily rainfall depth\n"
+            "(in millimetres) over one month.",
+            "continuous",
+            "Rainfall depth is a measurement on a continuous scale, so it is continuous numerical data.",
+        ),
+        (
+            "A coach counts the number of goals scored\n"
+            "by a soccer team in each match of the season.",
+            "discrete",
+            "Goals are counted in whole numbers (0, 1, 2, ...), so this is discrete numerical data.",
+        ),
+        (
+            "A survey records the number of pets owned\n"
+            "by each student in a class.",
+            "discrete",
+            "The number of pets is counted in whole numbers only, so this is discrete numerical data.",
+        ),
+        (
+            "A traffic monitor counts the number of cars\n"
+            "parked in a school car park each morning.",
+            "discrete",
+            "Cars are counted in whole numbers rather than measured, so this is discrete numerical data.",
+        ),
+        (
+            "A class survey records the number of siblings\n"
+            "each student has.",
+            "discrete",
+            "The number of siblings can only be counted in whole numbers, so this is discrete numerical data.",
+        ),
+    ])
+    q["question"] = f"{prompt}\nIs this numerical data 'discrete' or 'continuous'?"
+    q["accepted_answers"] = [kind, f"numerical {kind}"]
+    q["worked_solution"] = reason
+
+
+def gen_data_150(q):
+    prompt, kind, reason = random.choice([
+        (
+            "A survey asks customers to rate service as:\n"
+            "'Poor', 'Fair', 'Good', or 'Excellent'.",
+            "ordinal",
+            "The categories have a natural, logical order from lowest to highest rating, so the data is ordinal.",
+        ),
+        (
+            "A school uniform shop records T-shirt sizes as:\n"
+            "'Small', 'Medium', 'Large', or 'Extra Large'.",
+            "ordinal",
+            "T-shirt sizes follow a natural order from smallest to largest, so the data is ordinal.",
+        ),
+        (
+            "A swimming carnival records podium finishes as:\n"
+            "'Gold', 'Silver', or 'Bronze'.",
+            "ordinal",
+            "Medal placings have a clear ranking order, so the data is ordinal.",
+        ),
+        (
+            "A cinema asks viewers to rate a film as:\n"
+            "'1 Star', '2 Stars', '3 Stars', '4 Stars', or '5 Stars'.",
+            "ordinal",
+            "Star ratings are ordered categories from lowest to highest, so the data is ordinal.",
+        ),
+        (
+            "A survey asks students for their favourite sport:\n"
+            "'Soccer', 'Basketball', 'Tennis', or 'Swimming'.",
+            "nominal",
+            "Sports are named categories with no natural ranking order, so the data is nominal.",
+        ),
+        (
+            "A class records each student's eye colour:\n"
+            "'Brown', 'Blue', 'Green', or 'Hazel'.",
+            "nominal",
+            "Eye colours are named categories without an inherent order, so the data is nominal.",
+        ),
+        (
+            "A school records how students travel to school:\n"
+            "'Bus', 'Train', 'Car', or 'Walk'.",
+            "nominal",
+            "Transport types are distinct labels with no logical order, so the data is nominal.",
+        ),
+        (
+            "A canteen records students' favourite pizza:\n"
+            "'Cheese', 'Pepperoni', 'Hawaiian', or 'Supreme'.",
+            "nominal",
+            "Pizza flavours are named categories with no natural order, so the data is nominal.",
+        ),
+    ])
+    q["question"] = f"{prompt}\nWhat specific type of categorical data is this\n('nominal' or 'ordinal')?"
+    q["accepted_answers"] = [kind, f"categorical {kind}"]
+    q["worked_solution"] = reason
+
+
+def gen_data_400(q):
+    desc, answers, reason = random.choice([
+        (
+            "most of the data is clustered\n"
+            "on the left with a long tail stretching out to the right.",
+            ["positively skewed", "positive", "positive skew", "positively", "pos", "right skewed", "skewed right"],
+            "A distribution follows the direction of its tail. A long tail to the right (higher values) is positively skewed.",
+        ),
+        (
+            "most of the data is clustered\n"
+            "on the right with a long tail stretching out to the left.",
+            ["negatively skewed", "negative", "negative skew", "negatively", "neg", "left skewed", "skewed left"],
+            "A distribution follows the direction of its tail. A long tail to the left (lower values) is negatively skewed.",
+        ),
+        (
+            "the bars peak in the middle and\n"
+            "mirror each other evenly on both the left and right sides.",
+            ["symmetrical", "symmetric", "symmetry", "sym"],
+            "When both halves mirror each other evenly around the centre, the distribution is symmetrical.",
+        ),
+    ])
+    q["question"] = (
+        f"In a frequency histogram, {desc}\n"
+        f"Is this distribution 'positively skewed',\n"
+        f"'negatively skewed', or 'symmetrical'?"
+    )
+    q["accepted_answers"] = answers
+    q["worked_solution"] = reason
+
+
 GENERATORS = {
+    "data_100": gen_data_100,
+    "data_150": gen_data_150,
     "data_200": gen_data_200,
     "data_350": gen_data_350,
+    "data_400": gen_data_400,
     "data_450": gen_data_450,
     "data_500": gen_data_500,
     "data_550": gen_data_550,

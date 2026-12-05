@@ -3,22 +3,26 @@ Environment, Multi-Level World Builder, Progression Mapping, and Rendering
 """
 
 from collections import defaultdict, deque
+import io
 import json
 import math
 import os
 import random
 import re
+import sys
+
 import pygame
 
+from browser_bridge import pop_loaded_bg_images, request_bg_image
+from chest import Chest, OBJECT_DEFINITIONS, load_chest_sheet
 from config import (
     WINDOW_WIDTH, WINDOW_HEIGHT, TILE_SIZE, COLOUR_BLACK,
     WALL_CHARS, UP_CHARS, DOWN_CHARS, LEFT_CHARS, RIGHT_CHARS, log_diag
 )
-from chest import Chest, OBJECT_DEFINITIONS, load_chest_sheet
 from door import Door
-from student import HeroStudent
 from npc_student import NPCStudent
 from questions import allocate_tiered_questions
+from student import HeroStudent
 
 
 DEFAULT_CHEST_TO_DOORS_MAP = {
@@ -202,6 +206,7 @@ class Level:
     def __init__(self, level_id):
         self.level_id = level_id
         self.floors = pygame.sprite.Group()
+        self.dot_floors = pygame.sprite.Group()
         self.walls = pygame.sprite.Group()
         self.interactables = pygame.sprite.Group()
         self.solid_objects = pygame.sprite.Group()
@@ -213,6 +218,7 @@ class Level:
         self.player_spawn_tile = None
         self.npc_spawn_tiles = []
         self.bg_image = None
+        self.bg_patches = []
         self.width = 0
         self.height = 0
         self.max_cols = 0
@@ -236,14 +242,53 @@ class Level:
         return self.static_wall_blocked | interactable_blocked
 
 
-def load_level_map(filename="LEVEL_MAP.txt"):
+DEFAULT_MAP_SUBDIR = os.path.join("data", "maps", "mce_default")
+
+
+def load_map_manifest(map_dir=None):
+    """
+    Loads manifest.json for the active map pack if present.
+    Returns (manifest_dict, map_disk_dir, map_web_prefix).
+    """
     base_dir = os.path.dirname(os.path.abspath(__file__))
-    candidates = [
+    candidates = []
+    if map_dir:
+        web_rel = str(map_dir).replace("\\", "/").strip("/")
+        candidates.append((os.path.join(base_dir, map_dir), web_rel))
+        candidates.append((map_dir, web_rel))
+    default_web_rel = DEFAULT_MAP_SUBDIR.replace("\\", "/")
+    candidates.append((os.path.join(base_dir, DEFAULT_MAP_SUBDIR), default_web_rel))
+    candidates.append((DEFAULT_MAP_SUBDIR, default_web_rel))
+
+    for disk_dir, web_rel in candidates:
+        manifest_path = os.path.join(disk_dir, "manifest.json")
+        if os.path.exists(manifest_path):
+            try:
+                with open(manifest_path, "r", encoding="utf-8") as f:
+                    return json.load(f), disk_dir, web_rel
+            except Exception as e:
+                log_diag("WARN", f"Could not parse map manifest '{manifest_path}': {e}")
+                return {}, disk_dir, web_rel
+
+    return {}, os.path.join(base_dir, DEFAULT_MAP_SUBDIR), default_web_rel
+
+
+def load_level_map(filename="LEVEL_MAP.txt", map_dir=None):
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = []
+    if map_dir:
+        candidates.extend([
+            os.path.join(base_dir, map_dir, filename),
+            os.path.join(map_dir, filename),
+        ])
+    candidates.extend([
+        os.path.join(base_dir, DEFAULT_MAP_SUBDIR, filename),
+        os.path.join(DEFAULT_MAP_SUBDIR, filename),
         os.path.join(base_dir, "data", filename),
         os.path.join("data", filename),
         os.path.join(base_dir, filename),
         filename,
-    ]
+    ])
     for file_path in candidates:
         if os.path.exists(file_path):
             with open(file_path, "r", encoding="utf-8") as f:
@@ -274,12 +319,21 @@ def load_level_map(filename="LEVEL_MAP.txt"):
     ]
 
 
-def load_level_maps():
+def load_level_maps(map_dir=None):
     base_dir = os.path.dirname(os.path.abspath(__file__))
     level_files = {}
 
     pattern = re.compile(r"^LEVEL_MAP_(\d+)\.txt$", re.IGNORECASE)
-    search_dirs = [os.path.join(base_dir, "data"), "data", base_dir]
+    search_dirs = []
+    if map_dir:
+        search_dirs.extend([os.path.join(base_dir, map_dir), map_dir])
+    search_dirs.extend([
+        os.path.join(base_dir, DEFAULT_MAP_SUBDIR),
+        DEFAULT_MAP_SUBDIR,
+        os.path.join(base_dir, "data"),
+        "data",
+        base_dir,
+    ])
     for d in search_dirs:
         if os.path.exists(d):
             for fname in os.listdir(d):
@@ -300,12 +354,21 @@ def load_level_maps():
                 maps[lvl_id] = lines
         return maps
 
-    for candidate in [
+    single_candidates = []
+    if map_dir:
+        single_candidates.extend([
+            os.path.join(base_dir, map_dir, "LEVEL_MAP.txt"),
+            os.path.join(map_dir, "LEVEL_MAP.txt"),
+        ])
+    single_candidates.extend([
+        os.path.join(base_dir, DEFAULT_MAP_SUBDIR, "LEVEL_MAP.txt"),
+        os.path.join(DEFAULT_MAP_SUBDIR, "LEVEL_MAP.txt"),
         os.path.join(base_dir, "data", "LEVEL_MAP.txt"),
         os.path.join("data", "LEVEL_MAP.txt"),
         os.path.join(base_dir, "LEVEL_MAP.txt"),
         "LEVEL_MAP.txt",
-    ]:
+    ])
+    for candidate in single_candidates:
         if os.path.exists(candidate):
             with open(candidate, "r", encoding="utf-8") as f:
                 lines = [line.rstrip("\r\n") for line in f]
@@ -313,7 +376,7 @@ def load_level_maps():
                     lines.pop()
                 return {0: lines}
 
-    return {0: load_level_map()}
+    return {0: load_level_map(map_dir=map_dir)}
 
 
 class World:
@@ -334,6 +397,7 @@ class World:
         self.students = pygame.sprite.Group()
         self.player = None
         self.name_font = pygame.font.SysFont(None, 22)
+        self._pending_bg_patches = {}
 
     @property
     def current_level(self):
@@ -381,6 +445,9 @@ class World:
             print(f"Error loading chest sheet: {e}")
 
         level_maps = load_level_maps()
+        manifest, map_disk_dir, map_web_prefix = load_map_manifest()
+        manifest_levels = manifest.get("levels", {}) if isinstance(manifest, dict) else {}
+        self._pending_bg_patches = {}
 
         stairway_locs = defaultdict(list)
         player_spawn_loc = None
@@ -444,6 +511,27 @@ class World:
             lvl.width = max_cols * TILE_SIZE
             lvl.height = num_rows * TILE_SIZE
 
+            lvl_manifest = manifest_levels.get(str(lvl_id), {})
+            bg_entries = lvl_manifest.get("backgrounds", []) if isinstance(lvl_manifest, dict) else []
+            for idx, entry in enumerate(bg_entries):
+                if not isinstance(entry, dict) or not entry.get("src"):
+                    continue
+                src_rel = str(entry["src"]).replace("\\", "/").lstrip("/")
+                width_tiles = entry.get("width_tiles")
+                height_tiles = entry.get("height_tiles")
+                lvl.bg_patches.append({
+                    "key": f"{lvl_id}:{idx}:{src_rel}",
+                    "src": src_rel,
+                    "url": f"{map_web_prefix}/{src_rel}" if map_web_prefix else src_rel,
+                    "disk_path": os.path.join(map_disk_dir, *src_rel.split("/")),
+                    "x": int(entry.get("col", 0)) * TILE_SIZE,
+                    "y": int(entry.get("row", 0)) * TILE_SIZE,
+                    "width_px": int(width_tiles) * TILE_SIZE if width_tiles is not None else None,
+                    "height_px": int(height_tiles) * TILE_SIZE if height_tiles is not None else None,
+                    "surface": None,
+                    "status": "pending",
+                })
+
             bg_candidates = [
                 os.path.join(base_dir, "img", f"LEVEL_BG_{lvl_id}.png"),
                 os.path.join(base_dir, f"LEVEL_BG_{lvl_id}.png"),
@@ -478,8 +566,7 @@ class World:
                         lvl.walkable_tiles.add((c_idx, r_idx))
                     elif tile == '.':
                         lvl.walkable_tiles.add((c_idx, r_idx))
-                        if lvl.bg_image is None:
-                            lvl.floors.add(Floor(x, y))
+                        lvl.dot_floors.add(Floor(x, y))
                     else:
                         lvl.floors.add(Floor(x, y))
                         lvl.walkable_tiles.add((c_idx, r_idx))
@@ -544,7 +631,101 @@ class World:
             self.player = HeroStudent(px, py, hero_name, player_start_lvl)
 
         self.students.add(self.player)
+        self.enter_level(self.player.level_id)
         return audit_warning
+
+    @staticmethod
+    def _scale_patch_surface(surf, patch):
+        target_w = patch.get("width_px")
+        target_h = patch.get("height_px")
+        if target_w is None and target_h is None:
+            return surf
+        cur_w, cur_h = surf.get_size()
+        if cur_w <= 0 or cur_h <= 0:
+            return surf
+        final_w = target_w if target_w is not None else cur_w
+        final_h = target_h if target_h is not None else cur_h
+        if (final_w, final_h) != (cur_w, cur_h):
+            return pygame.transform.smoothscale(surf, (final_w, final_h))
+        return surf
+
+    def enter_level(self, level_id):
+        """
+        Triggers lazy background patch loading when the player enters a level.
+        Under Emscripten, dispatches non-blocking HTTP fetches via
+        window.__heistAssets; on desktop, loads directly from disk.
+        """
+        lvl = self.levels.get(level_id)
+        if not lvl or not lvl.bg_patches:
+            return
+
+        for patch in lvl.bg_patches:
+            if patch["status"] != "pending":
+                continue
+
+            if sys.platform == "emscripten":
+                patch["status"] = "loading"
+                self._pending_bg_patches[patch["key"]] = patch
+                if not request_bg_image( patch["key"], patch["url"], patch.get("width_px"), patch.get("height_px")):
+                    patch["status"] = "failed"
+                    self._pending_bg_patches.pop(patch["key"], None)
+            else:
+                disk_path = patch["disk_path"]
+                if not os.path.exists(disk_path):
+                    log_diag("WARN", f"Background patch '{disk_path}' not found; rendering tile grid fallback.")
+                    patch["status"] = "failed"
+                    continue
+                try:
+                    raw_surf = pygame.image.load(disk_path)
+                    try:
+                        raw_surf = raw_surf.convert_alpha()
+                    except pygame.error:
+                        pass
+                    patch["surface"] = self._scale_patch_surface(raw_surf, patch)
+                    patch["status"] = "loaded"
+                    log_diag( "INFO", f"BG loaded '{patch['src']}': {patch['surface'].get_size()} px at ({patch['x']}, {patch['y']})"
+)
+                except Exception as e:
+                    log_diag("WARN", f"Failed loading background patch '{disk_path}': {e}")
+                    patch["status"] = "failed"
+
+    def poll_loaded_bg_images(self):
+        """
+        Polls window.__heistAssets for completed background patches (decoded to
+        raw RGBA by the browser) and converts them into Pygame surfaces.
+        """
+        if not self._pending_bg_patches:
+            return
+
+        frombytes_fn = getattr(pygame.image, "frombytes", pygame.image.fromstring)
+        loaded = pop_loaded_bg_images()
+        for key, (raw_rgba, w, h, err) in loaded.items():
+            patch = self._pending_bg_patches.pop(key, None)
+            if patch is None:
+                continue
+            if not raw_rgba or w <= 0 or h <= 0 or len(raw_rgba) != w * h * 4:
+                log_diag(
+                    "ERROR",
+                    f"Background patch '{patch['src']}' invalid RGBA payload "
+                    f"(w={w}, h={h}, bytes={len(raw_rgba) if raw_rgba else 0}, err={err})",
+                )
+                patch["status"] = "failed"
+                continue
+            try:
+                surf = frombytes_fn(raw_rgba, (w, h), "RGBA")
+                try:
+                    surf = surf.convert_alpha()
+                except pygame.error:
+                    pass
+                patch["surface"] = self._scale_patch_surface(surf, patch)
+                patch["status"] = "loaded"
+                log_diag(
+                    "INFO",
+                    f"BG decoded '{patch['src']}': {patch['surface'].get_size()} px at ({patch['x']}, {patch['y']})",
+                )
+            except Exception as e:
+                log_diag("ERROR", f"Failed building surface for '{patch['src']}': {e}")
+                patch["status"] = "failed"
 
     def open_door(self, door, level):
         pos_x, pos_y = door.rect.x, door.rect.y
@@ -569,6 +750,10 @@ class World:
             WINDOW_WIDTH + 2 * TILE_SIZE, WINDOW_HEIGHT + 2 * TILE_SIZE,
         )
 
+        for floor in curr_level.dot_floors:
+            if cull_rect.colliderect(floor.rect):
+                screen.blit(floor.image, (floor.rect.x - cam_x, floor.rect.y - cam_y))
+
         if curr_level.bg_image:
             bg_w = curr_level.bg_image.get_width()
             bg_h = curr_level.bg_image.get_height()
@@ -581,6 +766,21 @@ class World:
             if src_w > 0 and src_h > 0:
                 view_rect = pygame.Rect(src_x, src_y, src_w, src_h)
                 screen.blit(curr_level.bg_image, (dest_x, dest_y), area=view_rect)
+
+        for patch in curr_level.bg_patches:
+            surf = patch.get("surface")
+            if surf is None:
+                continue
+            px, py = patch["x"], patch["y"]
+            pw, ph = surf.get_size()
+            src_x = max(0, cam_x - px)
+            src_y = max(0, cam_y - py)
+            dest_x = max(0, px - cam_x)
+            dest_y = max(0, py - cam_y)
+            src_w = min(pw - src_x, WINDOW_WIDTH - dest_x)
+            src_h = min(ph - src_y, WINDOW_HEIGHT - dest_y)
+            if src_w > 0 and src_h > 0:
+                screen.blit(surf, (dest_x, dest_y), area=pygame.Rect(src_x, src_y, src_w, src_h))
 
         for floor in curr_level.floors:
             if cull_rect.colliderect(floor.rect):

@@ -278,7 +278,41 @@ def gen_geo_425(q):
     q["worked_solution"] = f"Angle sum = {(n - 2) * 180}°. Each angle = {(n - 2) * 180}° ÷ {n} = {ans}°."
 
 
+def gen_geo_100(q):
+    desc, answers, reason = random.choice([
+        (
+            "A pair of equal angles form a 'Z' shape on opposite sides\n"
+            "of the transversal between the parallel lines.",
+            ["alternate", "alternate angles", "alt"],
+            "Angles on opposite sides of the transversal inside the parallel lines (forming a Z shape) are alternate angles.",
+        ),
+        (
+            "A pair of equal angles form an 'F' shape in matching\n"
+            "positions on the same side of the transversal.",
+            ["corresponding", "corresponding angles", "corr"],
+            "Angles in matching corners on the same side of the transversal (forming an F shape) are corresponding angles.",
+        ),
+        (
+            "A pair of angles form a 'C' (or 'U') shape on the same side\n"
+            "of the transversal between the parallel lines, summing to 180°.",
+            [
+                "co-interior", "cointerior", "co interior",
+                "co-interior angles", "cointerior angles", "co interior angles",
+            ],
+            "Angles on the same side of the transversal between the parallel lines (forming a C/U shape, summing to 180°) are co-interior angles.",
+        ),
+    ])
+    q["question"] = (
+        f"Two parallel lines are cut by a transversal.\n"
+        f"{desc}\n"
+        f"Are they 'alternate', 'corresponding', or 'co-interior'?"
+    )
+    q["accepted_answers"] = answers
+    q["worked_solution"] = reason
+
+
 GENERATORS = {
+    "geo_100": gen_geo_100,
     "geo_150": gen_geo_150,
     "geo_200": gen_geo_200,
     "geo_250": gen_geo_250,

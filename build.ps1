@@ -14,6 +14,13 @@ $stageDir    = Join-Path $stageRoot $projectName
 $targetDir   = "build\web"
 $cacheDir    = "build\web-cache"
 
+# 0. Verify required scoreboard & Firebase config files exist before building
+foreach ($req in @("scoreboard.html", "firebase_config.js")) {
+    if (-not (Test-Path $req)) {
+        throw "Missing required file '$req' in project root. Aborting build."
+    }
+}
+
 # 1. Clean previous build and Pygbag cache to prevent stale index.html / assets
 Write-Host "Cleaning previous build artefacts and cache..." -ForegroundColor Cyan
 foreach ($path in @($targetDir, $cacheDir, $stageRoot)) {
@@ -31,9 +38,12 @@ robocopy "." "$stageDir" /E /NFL /NDL /NJH /NJS /NC /NS `
     /XD build .git .venv venv __pycache__ cdn .vscode .idea art_src `
     /XF *.tar.gz *.apk *.ps1 .gitignore *.xcf *.psd *.blend *.kra *.zip *.log *.bak | Out-Null
 
-
 if ($LASTEXITCODE -ge 8) {
     throw "Robocopy failed while staging files (exit code $LASTEXITCODE)."
+}
+
+if (Test-Path "$stageDir\data\maps") {
+    Get-ChildItem -Path "$stageDir\data\maps" -Include *.png,*.webp,*.jpg,*.jpeg -Recurse | Remove-Item -Force
 }
 
 # 3. Compile Python modules to 3.12 .pyc bytecode and strip readable .py source
@@ -97,6 +107,7 @@ Remove-Item -Path $stageRoot -Recurse -Force
 Write-Host "`nSyncing external assets for Scoreboard and HTML overlays..." -ForegroundColor Cyan
 $rootFiles = @(
     "scoreboard.html",
+    "firebase_config.js",
     "classes.json",
     "favicon.png",
     "Inter-Regular.ttf"
@@ -132,9 +143,34 @@ if ($Deploy) {
     Write-Host "`nUploading build and CDN assets to $Bucket..." -ForegroundColor Cyan
     if (Test-Path "cdn") {
         gcloud storage cp --recursive .\cdn "$Bucket/"
+        if ($LASTEXITCODE -ne 0) { throw "GCS CDN upload failed (exit code $LASTEXITCODE)." }
+
         gcloud storage objects update "$Bucket/cdn/**/*.wasm" --content-type="application/wasm"
+        if ($LASTEXITCODE -ne 0) { throw "Failed setting WASM content-type (exit code $LASTEXITCODE)." }
     }
+
     gcloud storage cp --recursive "$targetDir\*" "$Bucket/"
+    if ($LASTEXITCODE -ne 0) { throw "GCS build upload failed (exit code $LASTEXITCODE)." }
+
+    $noCacheNames = @(
+        "scoreboard.html",
+        "firebase_config.js",
+        "index.html",
+        "classes.json",
+        "$projectName.tar.gz"
+    )
+    $noCacheUrls = @(
+        $noCacheNames |
+            Where-Object { Test-Path (Join-Path $targetDir $_) } |
+            ForEach-Object { "$Bucket/$_" }
+    )
+
+    if ($noCacheUrls.Count -gt 0) {
+        Write-Host "Applying no-cache headers to scoreboard and app entry files..." -ForegroundColor Cyan
+        gcloud storage objects update @noCacheUrls --cache-control="no-cache, max-age=0"
+        if ($LASTEXITCODE -ne 0) { throw "Failed setting no-cache headers (exit code $LASTEXITCODE)." }
+    }
+
     Write-Host "Deployment complete!" -ForegroundColor Green
 } else {
     Write-Host "`nBuild complete! Assets are synced to $targetDir\." -ForegroundColor Cyan

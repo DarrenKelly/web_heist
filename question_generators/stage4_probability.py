@@ -167,6 +167,53 @@ def gen_prob_600(q):
     q["worked_solution"] = f"{num} parts = {blue} → 1 part = {k}. Red = {den - num} × {k} = {red}."
 
 
+def gen_prob_400(q):
+    word = random.choice([
+        "MATHEMATICS",
+        "CALCULATOR",
+        "FRACTIONS",
+        "TRIANGLE",
+        "EQUATION",
+        "HEXAGON",
+        "ALGEBRA",
+        "DECIMAL",
+        "PERCENT",
+        "NUMBER",
+        "PRISM",
+        "RATIO",
+    ])
+    ask_vowel = random.choice([True, False])
+    vowels = set("AEIOU")
+    matching = [ch for ch in word if (ch in vowels) == ask_vowel]
+    cnt = len(matching)
+    tot = len(word)
+    g = math.gcd(cnt, tot)
+    rn, rd = cnt // g, tot // g
+
+    if ask_vowel:
+        target_desc = "a vowel (A, E, I, O, U)"
+        kind_plural = "vowels"
+    else:
+        target_desc = "a consonant (not A, E, I, O, U)"
+        kind_plural = "consonants"
+
+    q["question"] = (
+        f"One letter is chosen at random from the word\n"
+        f"{word}.\n"
+        f"What is the probability that it is {target_desc}?\n"
+        f"Give your answer as a fraction."
+    )
+    answers = [f"{rn}/{rd}"]
+    if f"{cnt}/{tot}" not in answers:
+        answers.append(f"{cnt}/{tot}")
+    q["accepted_answers"] = answers
+    simp_note = f" = {rn}/{rd}" if g > 1 else ""
+    q["worked_solution"] = (
+        f"{word} has {tot} letters, of which {cnt} are {kind_plural} ({', '.join(matching)}). "
+        f"Probability = {cnt}/{tot}{simp_note}."
+    )
+
+
 GENERATORS = {
     "prob_100": gen_prob_100,
     "prob_150": gen_prob_150,
@@ -174,6 +221,7 @@ GENERATORS = {
     "prob_250": gen_prob_250,
     "prob_300": gen_prob_300,
     "prob_350": gen_prob_350,
+    "prob_400": gen_prob_400,
     "prob_450": gen_prob_450,
     "prob_500": gen_prob_500,
     "prob_550": gen_prob_550,

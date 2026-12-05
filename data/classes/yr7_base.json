@@ -1,0 +1,13 @@
+{
+  "extends": "data/classes/stage4_base.json",
+  "exclude_question_ids": [
+    "data_300",
+    "pyt_400",
+    "pyt_450",
+    "pyt_500",
+    "pyt_550",
+    "pyt_600",
+    "geo_600",
+    "alg_600"
+  ]
+}

@@ -1,5 +1,5 @@
 {
-  "extends": "data/classes/stage4_base.json",
+  "extends": "data/classes/yr7_base.json",
   "class_id": "7MAT5",
   "teacher": "Mr Gauci",
   "class_name": "Year 7 Mathematics 5",

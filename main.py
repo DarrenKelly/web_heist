@@ -15,6 +15,7 @@ from browser_bridge import (
     check_browser_focus_lost,
     detect_class_id,
     get_claimed_state,
+    init_asset_bridge,
     init_firebase_auth,
     init_focus_tracker,
     is_browser_window_maximised,
@@ -40,8 +41,8 @@ from question_generators import REGISTRY
 from questions import check_answer, load_questions_for_class, parameterise_question
 from ui import UIManager
 
-auto_open_for_testing = False
-
+#auto_open_for_testing = False
+auto_open_for_testing = ("--debug" in sys.argv) and (sys.platform != "emscripten")
 
 def _extract_str_set(snapshot, key):
     raw = snapshot.get(key) if isinstance(snapshot, dict) else None
@@ -56,7 +57,8 @@ class Game:
         self.class_id = class_id
 
         # Pre-initialise mixer for crisp low-latency 1990s retro audio
-        pygame.mixer.pre_init(44100, -16, 1, 512)
+        buf_size = 2048 if sys.platform == "emscripten" else 512
+        pygame.mixer.pre_init(44100, -16, 1, buf_size)
         pygame.init()
         try:
             if not pygame.mixer.get_init():
@@ -120,6 +122,7 @@ class Game:
 
         init_focus_tracker()
         init_firebase_auth(self.class_id)
+        init_asset_bridge()
 
 
     def set_notification(self, message, duration=3.0):
@@ -422,7 +425,7 @@ class Game:
         self._send_telemetry()
 
     def _handle_question_key(self, event):
-        if event.key == pygame.K_RETURN or auto_open_for_testing:
+        if auto_open_for_testing or event.key == pygame.K_RETURN:
             q_data = self.current_interactable.question_data
             if check_answer(self.user_text, q_data.get("accepted_answers", [])) or auto_open_for_testing:
                 self._resolve_correct_answer(q_data)
@@ -531,6 +534,7 @@ class Game:
             if dest_info:
                 (dest_lvl, dest_c, dest_r), ch = dest_info
                 player.teleport_to_stairway(dest_lvl, dest_c, dest_r, ch)
+                self.world.enter_level(dest_lvl)
                 self.sound.play("footstep")
                 self.set_notification(f"Traversed stairs '{ch}' to Level {dest_lvl}!", 2.0)
                 curr_level = self.world.current_level
@@ -596,6 +600,7 @@ class Game:
             keys = pygame.key.get_pressed()
             self._check_focus_and_sin_bin()
             self._update_slot_session(now)
+            self.world.poll_loaded_bg_images()
 
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:

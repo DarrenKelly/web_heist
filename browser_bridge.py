@@ -2,12 +2,14 @@
 Browser / Emscripten Interop, Focus-Loss Anti-AI Tracking, and Firebase Telemetry
 """
 
+import base64
 import json
 import platform
 import random
 import sys
 import time
 import urllib.parse
+
 from config import FIREBASE_URL, FIREBASE_WEB_API_KEY, log_diag
 
 _FOCUS_TOKEN = ""
@@ -420,3 +422,156 @@ def is_browser_window_maximised():
     except Exception as e:
         log_diag("WARN", f"Window size check error: {e}")
         return True
+
+
+def init_asset_bridge():
+    """
+    Installs window.__heistAssets under Emscripten. Fetches WebP/PNG/JPG
+    background patches asynchronously, decodes (and scales) them with the
+    browser's native ImageBitmap + <canvas> pipeline, and hands raw RGBA bytes
+    to Python so pygame.image.frombytes() bypasses WASM SDL2_image limits.
+    """
+    if sys.platform != "emscripten":
+        return
+
+    js_code = r"""
+    (function() {
+        if (window.__heistAssets) return;
+        const inFlight = {};
+        const ready = {};
+        const stagedB64 = {};
+
+        function bytesToBase64(bytes) {
+            const chunkSize = 16384;
+            let binary = "";
+            for (let i = 0; i < bytes.length; i += chunkSize) {
+                const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+                binary += String.fromCharCode.apply(null, slice);
+            }
+            return btoa(binary);
+        }
+
+        async function requestImage(key, url, targetW, targetH) {
+            if (inFlight[key] || Object.prototype.hasOwnProperty.call(ready, key)) return;
+            inFlight[key] = true;
+            try {
+                const resp = await fetch(url);
+                if (!resp.ok) {
+                    ready[key] = { w: 0, h: 0, b64: null, error: "HTTP " + resp.status + " for " + url };
+                    return;
+                }
+                const blob = await resp.blob();
+                const bitmap = await createImageBitmap(blob);
+                const w = (targetW && targetW > 0) ? targetW : bitmap.width;
+                const h = (targetH && targetH > 0) ? targetH : bitmap.height;
+
+                const canvas = document.createElement("canvas");
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext("2d");
+                ctx.drawImage(bitmap, 0, 0, w, h);
+                bitmap.close();
+
+                const rgba = ctx.getImageData(0, 0, w, h).data;
+                ready[key] = { w, h, b64: bytesToBase64(rgba), error: null };
+            } catch (err) {
+                ready[key] = { w: 0, h: 0, b64: null, error: String(err) };
+            } finally {
+                delete inFlight[key];
+            }
+        }
+
+        function popNextMetaJson() {
+            const keys = Object.keys(ready);
+            if (keys.length === 0) return "";
+            const k = keys[0];
+            const item = ready[k];
+            delete ready[k];
+            if (item.b64) {
+                stagedB64[k] = item.b64;
+            }
+            return JSON.stringify({ key: k, w: item.w, h: item.h, error: item.error || null });
+        }
+
+        function takeStagedB64(key) {
+            const val = stagedB64[key] || "";
+            delete stagedB64[key];
+            return val;
+        }
+
+        window.__heistAssets = {
+            requestImage,
+            popNextMetaJson,
+            takeStagedB64
+        };
+    })();
+    """
+    try:
+        platform.window.eval(js_code)
+    except Exception as e:
+        log_diag("WARN", f"Could not install JS asset bridge: {e}")
+
+
+def request_bg_image(key, url, width_px=None, height_px=None):
+    """
+    Queues an asynchronous HTTP fetch and browser-side RGBA decode for a
+    background patch under Emscripten.
+    """
+    if sys.platform != "emscripten":
+        return False
+    init_asset_bridge()
+    w = int(width_px) if width_px else 0
+    h = int(height_px) if height_px else 0
+    try:
+        platform.window.eval(
+            f"window.__heistAssets && window.__heistAssets.requestImage("
+            f"{json.dumps(str(key))}, {json.dumps(str(url))}, {w}, {h});"
+        )
+        return True
+    except Exception as e:
+        log_diag("WARN", f"Error requesting background image '{url}': {e}")
+        return False
+
+
+def pop_loaded_bg_images():
+    """
+    Pops at most one completed background patch per frame from window.__heistAssets.
+    Returns dict mapping key -> (rgba_bytes_or_None, width, height, error_or_None).
+    """
+    if sys.platform != "emscripten":
+        return {}
+    try:
+        meta_json = str(
+            platform.window.eval(
+                "window.__heistAssets ? window.__heistAssets.popNextMetaJson() : ''"
+            )
+        )
+        if not meta_json:
+            return {}
+        meta = json.loads(meta_json)
+    except Exception as e:
+        log_diag("WARN", f"Error polling loaded background metadata: {e}")
+        return {}
+
+    key = meta.get("key")
+    if not key:
+        return {}
+    err = meta.get("error")
+    if err:
+        log_diag("ERROR", f"Background image '{key}' failed to load: {err}")
+        return {key: (None, 0, 0, err)}
+
+    w = int(meta.get("w") or 0)
+    h = int(meta.get("h") or 0)
+    try:
+        b64_data = str(
+            platform.window.eval(
+                f"window.__heistAssets ? window.__heistAssets.takeStagedB64({json.dumps(str(key))}) : ''"
+            )
+        )
+        if not b64_data:
+            return {key: (None, 0, 0, "Empty pixel buffer returned")}
+        return {key: (base64.b64decode(b64_data), w, h, None)}
+    except Exception as e:
+        log_diag("ERROR", f"Failed decoding base64 RGBA for '{key}': {e}")
+        return {key: (None, 0, 0, str(e))}

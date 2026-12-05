@@ -1,0 +1,60 @@
+{
+    "pack_id": "mce_default",
+    "tile_size": 64,
+    "levels": {
+        "0": {
+            "map_file": "LEVEL_MAP_0.txt",
+            "backgrounds": [
+                {
+                    "src": "bg/l0_courtyard.webp",
+                    "col": 51,
+                    "row": 26,
+                    "width_tiles": 29,
+                    "height_tiles": 12
+                },
+                {
+                    "src": "bg/l0_west_block.webp",
+                    "col": 47,
+                    "row": 0,
+                    "width_tiles": 40,
+                    "height_tiles": 20
+                },
+                {
+                    "src": "bg/l0_bbcourt.webp",
+                    "col": 4,
+                    "row": 47,
+                    "width_tiles": 33,
+                    "height_tiles": 8
+                }
+            ]
+        },
+        "1": {
+            "map_file": "LEVEL_MAP_1.txt",
+            "backgrounds": []
+        },
+        "2": {
+            "map_file": "LEVEL_MAP_2.txt",
+            "backgrounds": [
+                {
+                    "src": "bg/l2_ramp.webp",
+                    "col": 2,
+                    "row": 0,
+                    "width_tiles": 20,
+                    "height_tiles": 8
+                }
+            ]
+        },
+        "3": {
+            "map_file": "LEVEL_MAP_3.txt",
+            "backgrounds": [
+                {
+                    "src": "bg/l3_demountables.webp",
+                    "col": 0,
+                    "row": 0,
+                    "width_tiles": 33,
+                    "height_tiles": 12
+                }
+            ]
+        }
+    }
+}
