@@ -16,7 +16,7 @@
                     "src": "bg/l0_west_block.webp",
                     "col": 47,
                     "row": 0,
-                    "width_tiles": 40,
+                    "width_tiles": 41,
                     "height_tiles": 20
                 },
                 {
@@ -39,8 +39,8 @@
                     "src": "bg/l2_ramp.webp",
                     "col": 2,
                     "row": 0,
-                    "width_tiles": 20,
-                    "height_tiles": 8
+                    "width_tiles": 19,
+                    "height_tiles": 6
                 }
             ]
         },
@@ -51,7 +51,7 @@
                     "src": "bg/l3_demountables.webp",
                     "col": 0,
                     "row": 0,
-                    "width_tiles": 33,
+                    "width_tiles": 32,
                     "height_tiles": 12
                 }
             ]

@@ -3,7 +3,6 @@ Environment, Multi-Level World Builder, Progression Mapping, and Rendering
 """
 
 from collections import defaultdict, deque
-import io
 import json
 import math
 import os
@@ -24,17 +23,16 @@ from npc_student import NPCStudent
 from questions import allocate_tiered_questions
 from student import HeroStudent
 
-
 DEFAULT_CHEST_TO_DOORS_MAP = {
     '0': ['Z'],  # Chest 0 (Bag of Jelly Snakes) is required for Door Z
-    '1': ['B'],  # Chest 1 (Gold Key) is required for Door B
-    '2': ['D'],  # Chest 2 (Emerald Key) is required for Door D
-    '3': ['F'],  # Chest 3 (Sapphire Key) is required for Door F
-    '4': ['E'],  # Chest 4 (Lock picks) is required for Door E
-    '5': ['A'],  # Chest 5 (Ruby Key) is required for Door A
-    '6': ['M'],  # Chest 6 (Battering Ram) is required for Door M
-    '7': ['C'],  # Chest 7 (Skeleton Key) is required for Door C
-    '8': ['N'],  # Chest 8 (Key Card) is required for Door N
+    '1': ['A'],  # Chest 1 (Gold Key) is required for Door A
+    '2': ['B'],  # Chest 2 (Emerald Key) is required for Door B
+    '3': ['C'],  # Chest 3 (Sapphire Key) is required for Door C
+    '4': ['D'],  # Chest 4 (Lock picks) is required for Door D
+    '5': ['E'],  # Chest 5 (Ruby Key) is required for Door E
+    '6': ['F'],  # Chest 6 (Battering Ram) is required for Door F
+    '7': ['G'],  # Chest 7 (Skeleton Key) is required for Door G
+    '8': ['H'],  # Chest 8 (Key Card) is required for Door H
     '9': ['I'],  # Chest 9 (Silver Key) is required for Door I
     '+': ['X'],  # Override Crank (+) is required for Emergency Exit Door X
 }
